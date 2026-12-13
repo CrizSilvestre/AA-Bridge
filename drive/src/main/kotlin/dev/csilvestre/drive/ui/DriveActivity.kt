@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package dev.csilvestre.drive.ui
 
 import android.Manifest
@@ -642,6 +644,23 @@ private fun serviceIcon(name: String): ImageVector {
     }
 }
 
+private val fullDate = SimpleDateFormat("EEEE d 'de' MMMM yyyy", Locale("es"))
+private val shortDate = SimpleDateFormat("d MMM yyyy", Locale("es"))
+
+/** The date picker works in UTC midnights; we store local time at noon so the day never shifts. */
+private fun localToUtcDay(ms: Long): Long {
+    val c = Calendar.getInstance().apply { timeInMillis = ms }
+    return java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC")).apply {
+        clear(); set(c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH))
+    }.timeInMillis
+}
+private fun utcDayToLocalNoon(utc: Long): Long {
+    val u = java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC")).apply { timeInMillis = utc }
+    return Calendar.getInstance().apply {
+        clear(); set(u.get(Calendar.YEAR), u.get(Calendar.MONTH), u.get(Calendar.DAY_OF_MONTH), 12, 0)
+    }.timeInMillis
+}
+
 private fun miles(v: Double) = String.format(Locale.US, "%,d", v.toLong())
 
 @Composable
@@ -739,6 +758,10 @@ private fun ServiceScreen(dao: DriveDao) {
                             ).joinToString(" · ")
                         }
                         Text(status, color = if (d.state == DueState.DUE && !neverDone) NH.Red else NH.Muted, fontSize = 13.sp)
+                        if (!neverDone) {
+                            val last = listOfNotNull(m.lastAt?.let { shortDate.format(Date(it)) }, m.lastKm?.let { "${miles(it)} km" }).joinToString(" · ")
+                            Text("Último: $last", color = NH.Muted, fontSize = 12.sp)
+                        }
                     }
                     Icon(Icons.Rounded.ChevronRight, null, tint = NH.Muted)
                 }
@@ -756,14 +779,25 @@ private fun ServiceScreen(dao: DriveDao) {
         var km by remember(m.id) { mutableStateOf(odo.toLong().toString()) }
         var everyKm by remember(m.id) { mutableStateOf(m.intervalKm?.toLong()?.toString() ?: "") }
         var everyMonths by remember(m.id) { mutableStateOf(m.intervalDays?.let { (it / 30).toString() } ?: "") }
+        var doneAt by remember(m.id) { mutableStateOf(System.currentTimeMillis()) }
+        var pickingDate by remember(m.id) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { editing = null }, containerColor = NH.Tile,
             icon = { IconTile(serviceIcon(m.name), NH.Lime, 52) },
             title = { Text(m.name) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("¿Lo hiciste hoy? Indica el odómetro.", color = NH.Muted)
-                    NumberField("Odómetro (km)", km) { km = it }
+                    Text("¿Cuándo se hizo y con cuántos km?", color = NH.Muted)
+                    OutlinedButton(
+                        onClick = { pickingDate = true }, modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Rounded.CalendarMonth, null, tint = NH.Lime, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(fullDate.format(Date(doneAt)).replaceFirstChar { it.uppercase() }, color = NH.Text, modifier = Modifier.weight(1f))
+                        Text("Cambiar", color = NH.Lime, fontSize = 13.sp)
+                    }
+                    NumberField("Odómetro ese día (km)", km) { km = it }
                     Text("Intervalo (deja vacío lo que no aplique)", color = NH.Muted, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.weight(1f)) { NumberField("Cada km", everyKm) { everyKm = it } }
@@ -776,7 +810,7 @@ private fun ServiceScreen(dao: DriveDao) {
                     scope.launch {
                         dao.updateItem(
                             m.copy(
-                                lastKm = km.replace(",", "").toDoubleOrNull(), lastAt = System.currentTimeMillis(),
+                                lastKm = km.replace(",", "").toDoubleOrNull(), lastAt = doneAt,
                                 intervalKm = everyKm.replace(",", "").toDoubleOrNull(),
                                 intervalDays = everyMonths.toLongOrNull()?.times(30),
                             ),
@@ -795,6 +829,34 @@ private fun ServiceScreen(dao: DriveDao) {
                 }) { Text("Solo guardar intervalo") }
             },
         )
+        if (pickingDate) {
+            val state = rememberDatePickerState(
+                initialSelectedDateMillis = localToUtcDay(doneAt),
+                selectableDates = object : SelectableDates {
+                    // A service can't be done in the future.
+                    override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= localToUtcDay(System.currentTimeMillis())
+                },
+            )
+            DatePickerDialog(
+                onDismissRequest = { pickingDate = false },
+                confirmButton = {
+                    TextButton(onClick = {
+                        state.selectedDateMillis?.let { doneAt = utcDayToLocalNoon(it) }
+                        pickingDate = false
+                    }) { Text("Listo") }
+                },
+                dismissButton = { TextButton(onClick = { pickingDate = false }) { Text("Cancelar") } },
+                colors = DatePickerDefaults.colors(containerColor = NH.Tile),
+            ) {
+                DatePicker(
+                    state = state, showModeToggle = true,
+                    colors = DatePickerDefaults.colors(
+                        containerColor = NH.Tile, selectedDayContainerColor = NH.Lime, selectedDayContentColor = NH.Bg,
+                        todayDateBorderColor = NH.Lime, todayContentColor = NH.Lime,
+                    ),
+                )
+            }
+        }
     }
 
     if (editingOdo) {
