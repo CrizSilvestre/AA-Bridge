@@ -82,6 +82,14 @@ object AppSettings {
     fun frameRate(context: Context): Int =
         prefs(context).getString("video_frame_rate", "30")?.toIntOrNull() ?: 30
 
+    /**
+     * Nighthawk Turbo: asks Android Auto for 60 fps (keeping the 720p frame),
+     * lets the mirror encoder run up to 60 fps on cars that push frames, and
+     * skips ahead sooner when the link falls behind. Off by default.
+     */
+    fun turboMode(context: Context): Boolean =
+        prefs(context).getBoolean("turbo_mode", false)
+
     fun videoBitrateKbps(context: Context): Int =
         prefs(context).getString("video_bitrate_kbps", "6000")?.toIntOrNull() ?: 6000
 
@@ -186,5 +194,5 @@ object AppSettings {
         }
 
     fun updateAutoCheck(context: Context): Boolean =
-        prefs(context).getBoolean("update_auto_check", true)
+        prefs(context).getBoolean("update_auto_check", false)
 }

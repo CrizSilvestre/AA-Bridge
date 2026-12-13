@@ -57,6 +57,7 @@ class CarSession(
     private var framesEncoded = 0L
     private var frameRequests = 0L
     private var pendingRequests = 0
+    @Volatile private var pushLagLimitMs = MAX_PUSH_LAG_MS
     private var waitingForKey = true
 
     fun start(): Boolean {
@@ -398,7 +399,15 @@ class CarSession(
         val previous = this.config
         this.config = config
         CarScreenInfo.update(config.width, config.height)
-        val fps = if (config.wantFps > 0) config.wantFps else 30
+        val turbo = dev.caraalink.settings.AppSettings.turboMode(context)
+        // Turbo raises only a pushing car's rate; a pulling car (wantFps 0) sets its own pace, and a faster
+        // encoder there just overfills the pull queue and forces keyframes.
+        val fps = when {
+            config.wantFps > 0 && turbo -> maxOf(config.wantFps, TURBO_FPS)
+            config.wantFps > 0 -> config.wantFps
+            else -> 30
+        }
+        pushLagLimitMs = if (turbo) TURBO_PUSH_LAG_MS else MAX_PUSH_LAG_MS
         // The car's own request, as CarbitLink sends it; the setting only covers a car that asks for none.
         val bitRate = if (config.bitRate > 0) config.bitRate else dev.caraalink.settings.AppSettings.videoBitrateKbps(context) * 1000
         // The dongle re-sends this CONFIG_CAPTURE control message on its own
@@ -568,7 +577,9 @@ class CarSession(
                 pullQueue.add(data)
                 return
             }
-            if (stream.backlogAgeMs() > MAX_PUSH_LAG_MS) {
+            val backlog = stream.backlogAgeMs()
+            dev.caraalink.diagnostics.PerfStats.recordLinkBacklog(backlog)
+            if (backlog > pushLagLimitMs) {
                 if (!isKey) { waitingForKey = true; encoder?.requestKeyFrame(); return }
                 stream.clearBacklog()
             }
@@ -583,6 +594,8 @@ class CarSession(
         private const val ENCODER_STALL_MS = 200L
         /** A frame queued longer than this means the car fell behind: skip ahead to a fresh keyframe. */
         private const val MAX_PUSH_LAG_MS = 150L
+        private const val TURBO_PUSH_LAG_MS = 80L
+        private const val TURBO_FPS = 60
         private const val AA_WATCHDOG_CHECK_MS = 5_000L
         private const val AA_WATCHDOG_STALL_MS = 10_000L
         private const val AA_WATCHDOG_STARTUP_MS = 60_000L

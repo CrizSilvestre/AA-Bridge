@@ -20,11 +20,11 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "io.github.alimorgaan.aabridge"
+        applicationId = "io.github.alimorgaan.aabridge.turbo"
         minSdk = 29
         targetSdk = 34
         versionCode = 7
-        versionName = "1.3.0"
+        versionName = "1.3.0-turbo"
         buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")
     }
 

@@ -194,7 +194,7 @@ object AaServiceDiscovery {
         } else {
             defaultRes
         }
-        val frameRate = if (AppSettings.frameRate(context) >= 60) FPS_60 else FPS_30
+        val frameRate = if (AppSettings.turboMode(context) || AppSettings.frameRate(context) >= 60) FPS_60 else FPS_30
         // Same principle as Custom resolution above: a manually-set DPI is
         // still the owner's explicit choice, honoured in preview too --
         // only the *auto* case gets overridden with the phone's own density.
