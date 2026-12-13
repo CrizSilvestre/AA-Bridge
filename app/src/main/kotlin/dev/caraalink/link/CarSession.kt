@@ -58,6 +58,9 @@ class CarSession(
     private var frameRequests = 0L
     private var pendingRequests = 0
     @Volatile private var pushLagLimitMs = MAX_PUSH_LAG_MS
+    /** Non-null while Turbo calibration is trying a bitrate/fps pair. */
+    @Volatile private var calibrationTrial: dev.caraalink.turbo.TurboCalibration.Candidate? = null
+    @Volatile private var calibrating = false
     private var waitingForKey = true
 
     fun start(): Boolean {
@@ -118,6 +121,7 @@ class CarSession(
         pollThread = null
         AndroidAutoServer.cancelNeedsTap(context)
         dev.caraalink.aa.AaReconnectBus.onVideoSettingsChanged = null
+        dev.caraalink.turbo.TurboCalibration.runner = null
         // Closing an Android Auto connection mid-handshake wedges its server ("Already connected" later).
         if (!keepAndroidAuto) dev.caraalink.aa.AaSessionProbe.active?.stop()
         aaDecoder?.stop()
@@ -402,14 +406,22 @@ class CarSession(
         val turbo = dev.caraalink.settings.AppSettings.turboMode(context)
         // Turbo raises only a pushing car's rate; a pulling car (wantFps 0) sets its own pace, and a faster
         // encoder there just overfills the pull queue and forces keyframes.
+        val trial = calibrationTrial
+        val tunedFps = trial?.fps ?: dev.caraalink.settings.AppSettings.turboFps(context)
+        val tunedKbps = trial?.bitrateKbps ?: dev.caraalink.settings.AppSettings.turboBitrateKbps(context)
         val fps = when {
+            config.wantFps > 0 && (turbo || trial != null) && tunedFps > 0 -> tunedFps
             config.wantFps > 0 && turbo -> maxOf(config.wantFps, TURBO_FPS)
             config.wantFps > 0 -> config.wantFps
             else -> 30
         }
         pushLagLimitMs = if (turbo) TURBO_PUSH_LAG_MS else MAX_PUSH_LAG_MS
         // The car's own request, as CarbitLink sends it; the setting only covers a car that asks for none.
-        val bitRate = if (config.bitRate > 0) config.bitRate else dev.caraalink.settings.AppSettings.videoBitrateKbps(context) * 1000
+        val bitRate = when {
+            (turbo || trial != null) && tunedKbps > 0 -> tunedKbps * 1000
+            config.bitRate > 0 -> config.bitRate
+            else -> dev.caraalink.settings.AppSettings.videoBitrateKbps(context) * 1000
+        }
         // The dongle re-sends this CONFIG_CAPTURE control message on its own
         // periodically -- not just on an actual resolution/orientation change
         // -- confirmed from a real log: it showed up twice (~9s apart) during
@@ -440,6 +452,7 @@ class CarSession(
         }
         encoder = enc
         display.attach(enc.inputSurface, config.encodeWidth, config.encodeHeight)
+        dev.caraalink.turbo.TurboCalibration.runner = ::runTurboCalibration
         // First point the car display exists; once per session, since every CONFIG_CAPTURE lands here.
         if (!autoLaunchedAa) {
             autoLaunchedAa = true
@@ -511,6 +524,64 @@ class CarSession(
     }
 
     private val watchdog = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** Re-runs the current capture config so the encoder picks up a new bitrate/fps. */
+    private fun rebuildEncoder() {
+        val c = config ?: return
+        lastBitRate = -1
+        encoder?.release()
+        encoder = null
+        onCaptureConfig(c)
+    }
+
+    private fun runTurboCalibration(progress: (String) -> Unit) {
+        val start = config
+        if (start == null || calibrating) {
+            progress(if (calibrating) "Ya hay una calibración en curso" else "Sin imagen en el carro todavía")
+            return
+        }
+        calibrating = true
+        Thread({
+            try {
+                val cal = dev.caraalink.turbo.TurboCalibration
+                val carKbps = if (start.bitRate > 0) start.bitRate / 1000 else dev.caraalink.settings.AppSettings.videoBitrateKbps(context)
+                val list = cal.candidates(start.wantFps > 0, carKbps)
+                val results = mutableListOf<dev.caraalink.turbo.TurboCalibration.Result>()
+                logger.log("Turbo calibration: ${list.size} trials, push=${start.wantFps > 0} carKbps=$carKbps")
+                for ((i, c) in list.withIndex()) {
+                    if (released) return@Thread
+                    progress("Prueba ${i + 1}/${list.size}: ${c.bitrateKbps} kbps · ${c.fps} fps…")
+                    calibrationTrial = c
+                    rebuildEncoder()
+                    Thread.sleep(cal.WARMUP_MS)
+                    val droppedBefore = dev.caraalink.diagnostics.PerfStats.mirrorFramesDropped
+                    Thread.sleep(cal.MEASURE_MS)
+                    val p = dev.caraalink.diagnostics.PerfStats
+                    val r = dev.caraalink.turbo.TurboCalibration.Result(c, p.mirrorFps, p.encodeMs, p.linkMs, p.mirrorFramesDropped - droppedBefore)
+                    results += r
+                    logger.log("Turbo calibration: ${r.label()} score=${r.score}")
+                }
+                calibrationTrial = null
+                val best = cal.pickBest(results)
+                if (best == null || released) {
+                    progress("Calibración sin resultados")
+                } else {
+                    val summary = "Mejor: ${best.label()}"
+                    dev.caraalink.settings.AppSettings.setTurboCalibration(context, best.candidate.bitrateKbps, best.candidate.fps, summary)
+                    rebuildEncoder()
+                    logger.log("Turbo calibration done: $summary")
+                    progress("$summary. Guardado y Turbo activado.")
+                }
+            } catch (_: InterruptedException) {
+            } catch (e: Exception) {
+                logger.log("Turbo calibration failed: $e")
+                progress("La calibración falló: ${e.message}")
+            } finally {
+                calibrationTrial = null
+                calibrating = false
+            }
+        }, "TurboCalibration").start()
+    }
 
     /** If the encoder stalls, answer with an empty frame as CarbitLink does; replaying an old one jumps the picture back. */
     private fun scheduleStarvationCheck(stream: MirrorStream) {

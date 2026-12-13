@@ -54,6 +54,9 @@ object PerfStats {
     private val encode = LatencyMeter()
     private val decode = LatencyMeter()
     private val link = LatencyMeter()
+    val mirrorFps get() = mirror.fps
+    val encodeMs get() = encode.ms
+    val linkMs get() = link.ms
     fun recordEncodeLatency(us: Long) = encode.recordUs(us)
     fun recordDecodeLatency(us: Long) = decode.recordUs(us)
     fun recordLinkBacklog(ms: Long) = link.recordUs(ms * 1000)

@@ -133,7 +133,7 @@ class DeveloperToolsActivity : Activity() {
         setTextColor(Color.parseColor("#F2F5F7"))
         strokeColor = ColorStateList.valueOf(Color.parseColor("#2C3640"))
         strokeWidth = dp(1)
-        rippleColor = ColorStateList.valueOf(Color.parseColor("#4036C9C6"))
+        rippleColor = ColorStateList.valueOf(Color.parseColor("#40C6F432"))
     }
 
     private fun dp(value: Int): Int =

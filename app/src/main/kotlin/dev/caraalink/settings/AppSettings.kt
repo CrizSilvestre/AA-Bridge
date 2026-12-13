@@ -90,6 +90,16 @@ object AppSettings {
     fun turboMode(context: Context): Boolean =
         prefs(context).getBoolean("turbo_mode", false)
 
+    /** Calibration's pick for the mirror encoder; 0 = use what the car asks for. */
+    fun turboBitrateKbps(context: Context): Int = prefs(context).getInt("turbo_bitrate_kbps", 0)
+    fun turboFps(context: Context): Int = prefs(context).getInt("turbo_fps", 0)
+    fun setTurboCalibration(context: Context, bitrateKbps: Int, fps: Int, summary: String) {
+        prefs(context).edit().putInt("turbo_bitrate_kbps", bitrateKbps).putInt("turbo_fps", fps)
+            .putString("turbo_calibration_result", summary).putBoolean("turbo_mode", true).apply()
+    }
+    fun turboCalibrationResult(context: Context): String? =
+        prefs(context).getString("turbo_calibration_result", null)
+
     fun videoBitrateKbps(context: Context): Int =
         prefs(context).getString("video_bitrate_kbps", "6000")?.toIntOrNull() ?: 6000
 

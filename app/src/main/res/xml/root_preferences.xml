@@ -7,6 +7,10 @@
             android:title="Modo Turbo (Nighthawk)"
             android:summary="Android Auto a 60 fps en 720p, codificador hasta 60 fps si el carro lo acepta y menos cola de cuadros. Si va peor o se traba, apágalo."
             android:defaultValue="false" />
+        <Preference
+            android:key="turbo_calibrate"
+            android:title="Calibrar Turbo automáticamente"
+            android:summary="Con el carro conectado: prueba varias combinaciones de bitrate y fps, mide el lag de cada una y guarda la mejor (~1–2 min)" />
         <ListPreference
             android:key="car_orientation"
             android:title="Car screen shape"

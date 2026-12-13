@@ -24,7 +24,8 @@ import androidx.compose.ui.unit.dp
 import dev.caraalink.BuildConfig
 import dev.caraalink.R
 
-private const val AUTHOR_URL = "https://github.com/alimorgaan"
+private const val AUTHOR_URL = "https://github.com/CrizSilvestre"
+private const val UPSTREAM_URL = "https://github.com/alimorgaan/AA-Bridge"
 private const val CREDIT_URL = "https://github.com/JObersi10/CarAALink"
 private const val LICENSE_URL = "https://github.com/alimorgaan/AA-Bridge/blob/main/LICENSE"
 private const val SOURCE_URL = "https://github.com/alimorgaan/AA-Bridge"
@@ -50,6 +51,7 @@ fun AboutScreen(onBack: () -> Unit) {
             Text(BuildConfig.VERSION_NAME, style = MaterialTheme.typography.bodyLarge, color = Dash.Muted)
             Spacer(Modifier.height(20.dp))
             Link(stringResource(R.string.made_by), AUTHOR_URL)
+            Link(stringResource(R.string.about_upstream), UPSTREAM_URL)
             Link(stringResource(R.string.about_credit), CREDIT_URL)
             Link(stringResource(R.string.about_license), LICENSE_URL)
             Link(stringResource(R.string.about_source), SOURCE_URL)

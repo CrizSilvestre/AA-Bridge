@@ -54,6 +54,19 @@ class SettingsActivity : AppCompatActivity() {
             setPreferencesFromResource(dev.caraalink.R.xml.root_preferences, rootKey)
             updateDpiSummary()
 
+            findPreference<Preference>("turbo_calibrate")?.let { pref ->
+                dev.caraalink.settings.AppSettings.turboCalibrationResult(requireContext())?.let { pref.summary = it }
+                pref.setOnPreferenceClickListener {
+                    val run = dev.caraalink.turbo.TurboCalibration.runner
+                    if (run == null) {
+                        Toast.makeText(requireContext(), "Conecta el teléfono al carro y espera a ver Android Auto en la pantalla", Toast.LENGTH_LONG).show()
+                    } else {
+                        pref.summary = "Empezando… no toques la pantalla del carro (~1–2 min)"
+                        run { text -> activity?.runOnUiThread { pref.summary = text } }
+                    }
+                    true
+                }
+            }
             findPreference<Preference>("developer_tools")?.setOnPreferenceClickListener {
                 startActivity(Intent(requireContext(), dev.caraalink.diagnostics.DeveloperToolsActivity::class.java))
                 true
