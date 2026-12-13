@@ -378,7 +378,10 @@ private fun TripsScreen(dao: DriveDao, open: (Long) -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Header("Viajes", "${trips.size} registrados") }
         if (trips.isEmpty()) item {
-            Text("Aún no hay viajes. Inícialo desde Inicio.", color = NH.Muted, modifier = Modifier.padding(20.dp))
+            EmptyState(
+                Icons.Rounded.Route, "Aún no hay viajes",
+                "Inicia uno desde Inicio o conecta el carro con el registro automático. Los viajes de menos de 100 m no se guardan.",
+            )
         }
         if (trips.size >= 2) item { WeeklyChart(trips) }
         items(trips, key = { it.id }) { t -> TripRow(t, Modifier.padding(horizontal = 20.dp)) { open(t.id) } }
@@ -549,11 +552,16 @@ private fun FuelScreen(dao: DriveDao) {
                 shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = NH.Lime, contentColor = NH.Bg),
             ) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(6.dp)); Text("Anotar tanqueada", fontWeight = FontWeight.SemiBold) }
         }
+        if (fills.isEmpty()) item {
+            EmptyState(Icons.Rounded.LocalGasStation, "Sin tanqueadas", "Anota cada vez que eches combustible. Con dos tanques llenos sale tu consumo real.")
+        }
         items(fills, key = { it.id }) { f ->
             TileBox(Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconTile(Icons.Rounded.LocalGasStation, if (f.fullTank) NH.Lime else NH.Steel)
+                    Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("${String.format(Locale.US, "%.1f", f.liters)} L · ${f.odometerKm.toInt()} km", color = NH.Text, fontWeight = FontWeight.SemiBold)
+                        Text("${String.format(Locale.US, "%.1f", f.liters)} L · ${miles(f.odometerKm)} km", color = NH.Text, fontWeight = FontWeight.SemiBold)
                         Text(
                             SimpleDateFormat("d MMM yyyy", Locale("es")).format(Date(f.at)) +
                                 (f.priceTotal?.let { " · RD$${it.toInt()}" } ?: "") + if (f.fullTank) " · lleno" else " · parcial",
@@ -609,6 +617,41 @@ private fun FillDialog(estOdo: Double, dismiss: () -> Unit, save: (Double, Doubl
 
 // ---------- Maintenance ----------
 
+/** Same look as the selected tab: icon on a soft rounded tile, tinted by state. */
+@Composable
+private fun IconTile(icon: ImageVector, tint: Color, size: Int = 48) {
+    Box(
+        Modifier.size(size.dp).background(tint.copy(alpha = 0.14f), RoundedCornerShape((size * 0.32).dp)),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size((size * 0.52).dp)) }
+}
+
+private fun serviceIcon(name: String): ImageVector {
+    val n = name.lowercase()
+    return when {
+        "transmisi" in n || "dct" in n -> Icons.Rounded.Settings
+        "aceite" in n -> Icons.Rounded.OilBarrel
+        "bater" in n -> Icons.Rounded.BatteryChargingFull
+        "buj" in n -> Icons.Rounded.ElectricBolt
+        "cabina" in n || "a/c" in n -> Icons.Rounded.AcUnit
+        "aire" in n -> Icons.Rounded.Air
+        "freno" in n -> Icons.Rounded.WaterDrop
+        "refrigerante" in n -> Icons.Rounded.Thermostat
+        "neum" in n || "goma" in n -> Icons.Rounded.TireRepair
+        else -> Icons.Rounded.Build
+    }
+}
+
+private fun miles(v: Double) = String.format(Locale.US, "%,d", v.toLong())
+
+@Composable
+private fun Chip(label: String, color: Color) {
+    Text(
+        label, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.background(color.copy(alpha = 0.14f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp),
+    )
+}
+
 @Composable
 private fun ServiceScreen(dao: DriveDao) {
     val vehicle by dao.vehicleFlow().collectAsState(initial = null)
@@ -617,65 +660,175 @@ private fun ServiceScreen(dao: DriveDao) {
     val driven by dao.totalDistanceFlow(v.id).collectAsState(initial = 0.0)
     val odo = v.odometerStartKm + driven / 1000.0
     val scope = rememberCoroutineScope()
-    var marking by remember { mutableStateOf<MaintenanceItem?>(null) }
+    var editing by remember { mutableStateOf<MaintenanceItem?>(null) }
+    var editingOdo by remember { mutableStateOf(false) }
     val now = System.currentTimeMillis()
-    val withDue = items.map { it to MaintenanceCalc.due(it.intervalKm, it.intervalDays, it.lastKm, it.lastAt, odo, now) }
-        .sortedByDescending { if (it.first.lastKm == null && it.first.lastAt == null) -1 else it.second.state.ordinal }
+
+    // Share of the interval already used (0..1+), whichever of km or time is further along.
+    fun used(m: MaintenanceItem, d: MaintenanceDue): Float? = listOfNotNull(
+        if (m.intervalKm != null && d.kmLeft != null) 1 - d.kmLeft / m.intervalKm else null,
+        if (m.intervalDays != null && d.daysLeft != null) 1 - d.daysLeft.toDouble() / m.intervalDays else null,
+    ).maxOrNull()?.toFloat()
+
+    val rows = items.map { m ->
+        val d = MaintenanceCalc.due(m.intervalKm, m.intervalDays, m.lastKm, m.lastAt, odo, now)
+        Triple(m, d, used(m, d))
+    }.sortedWith(compareBy({ (m, d, _) ->
+        when {
+            m.lastKm == null && m.lastAt == null -> 2
+            d.state == DueState.DUE -> 0
+            d.state == DueState.SOON -> 1
+            else -> 3
+        }
+    }, { -(it.third ?: 0f) }))
+    val due = rows.count { it.first.lastAt != null && it.second.state == DueState.DUE }
+    val soon = rows.count { it.first.lastAt != null && it.second.state == DueState.SOON }
+    val never = rows.count { it.first.lastKm == null && it.first.lastAt == null }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Header("Mantenimiento", "Odómetro estimado: ${odo.toInt()} km") }
+        item { Header("Mantenimiento") }
         item {
+            TileBox(Modifier.padding(horizontal = 20.dp).fillMaxWidth(), onClick = { editingOdo = true }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconTile(Icons.Rounded.Speed, NH.Lime, 52)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Odómetro", color = NH.Muted, fontSize = 12.sp)
+                        Text("${miles(odo)} km", color = NH.Text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        Text("${v.make} ${v.model} ${v.year} · toca para corregir", color = NH.Muted, fontSize = 12.sp)
+                    }
+                    Icon(Icons.Rounded.Edit, null, tint = NH.Muted, modifier = Modifier.size(20.dp))
+                }
+            }
+        }
+        item {
+            Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (due > 0) Chip("$due vencido${if (due > 1) "s" else ""}", NH.Red)
+                if (soon > 0) Chip("$soon pronto", NH.Amber)
+                if (never > 0) Chip("$never sin registro", NH.Steel)
+                if (due == 0 && soon == 0 && never == 0) Chip("Todo al día", NH.Lime)
+            }
+        }
+        if (never > 0) item {
             Text(
-                "Intervalos típicos para un 1.5T. Ajústalos al manual o al plan de tu taller. Toca un servicio para marcarlo como hecho.",
-                color = NH.Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp),
+                "Toca cada servicio y marca cuándo se hizo por última vez. Los intervalos son típicos de un 1.5T; ajústalos al manual o a tu taller.",
+                color = NH.Muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 20.dp),
             )
         }
-        items(withDue, key = { it.first.id }) { (m, due) ->
-            val never = m.lastKm == null && m.lastAt == null
+        items(rows, key = { it.first.id }) { (m, d, frac) ->
+            val neverDone = m.lastKm == null && m.lastAt == null
             val color = when {
-                never -> NH.Steel
-                due.state == DueState.DUE -> NH.Red
-                due.state == DueState.SOON -> NH.Amber
+                neverDone -> NH.Steel
+                d.state == DueState.DUE -> NH.Red
+                d.state == DueState.SOON -> NH.Amber
                 else -> NH.Lime
             }
-            TileBox(Modifier.padding(horizontal = 20.dp).fillMaxWidth(), onClick = { marking = m }) {
+            val every = listOfNotNull(m.intervalKm?.let { "${miles(it)} km" }, m.intervalDays?.let { "${it / 30} meses" }).joinToString(" o ")
+            TileBox(Modifier.padding(horizontal = 20.dp).fillMaxWidth(), onClick = { editing = m }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(10.dp).background(color, CircleShape))
-                    Spacer(Modifier.width(12.dp))
+                    IconTile(serviceIcon(m.name), color)
+                    Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(m.name, color = NH.Text, fontWeight = FontWeight.SemiBold)
-                        val every = listOfNotNull(m.intervalKm?.let { "${it.toInt()} km" }, m.intervalDays?.let { "${it / 30} meses" }).joinToString(" o ")
+                        Text(m.name, color = NH.Text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                         val status = when {
-                            never -> "Sin registro · cada $every"
-                            due.state == DueState.DUE -> "Vencido · cada $every"
-                            else -> listOfNotNull(due.kmLeft?.let { "faltan ${it.toInt()} km" }, due.daysLeft?.let { "$it días" }).joinToString(" · ")
+                            neverDone -> "Sin registro · cada $every"
+                            d.state == DueState.DUE -> "Vencido · cada $every"
+                            else -> listOfNotNull(
+                                d.kmLeft?.let { "faltan ${miles(it)} km" },
+                                d.daysLeft?.let { "$it días" },
+                            ).joinToString(" · ")
                         }
-                        Text(status, color = NH.Muted, fontSize = 13.sp)
+                        Text(status, color = if (d.state == DueState.DUE && !neverDone) NH.Red else NH.Muted, fontSize = 13.sp)
+                    }
+                    Icon(Icons.Rounded.ChevronRight, null, tint = NH.Muted)
+                }
+                if (frac != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Box(Modifier.fillMaxWidth().height(6.dp).background(NH.Track, RoundedCornerShape(3.dp))) {
+                        Box(Modifier.fillMaxWidth(frac.coerceIn(0.02f, 1f)).fillMaxHeight().background(color, RoundedCornerShape(3.dp)))
                     }
                 }
             }
         }
     }
-    marking?.let { m ->
-        var km by remember(m.id) { mutableStateOf(odo.toInt().toString()) }
+
+    editing?.let { m ->
+        var km by remember(m.id) { mutableStateOf(odo.toLong().toString()) }
+        var everyKm by remember(m.id) { mutableStateOf(m.intervalKm?.toLong()?.toString() ?: "") }
+        var everyMonths by remember(m.id) { mutableStateOf(m.intervalDays?.let { (it / 30).toString() } ?: "") }
         AlertDialog(
-            onDismissRequest = { marking = null }, containerColor = NH.Tile,
+            onDismissRequest = { editing = null }, containerColor = NH.Tile,
+            icon = { IconTile(serviceIcon(m.name), NH.Lime, 52) },
             title = { Text(m.name) },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("¿Lo hiciste hoy? Indica el odómetro.", color = NH.Muted)
-                    Spacer(Modifier.height(8.dp))
                     NumberField("Odómetro (km)", km) { km = it }
+                    Text("Intervalo (deja vacío lo que no aplique)", color = NH.Muted, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.weight(1f)) { NumberField("Cada km", everyKm) { everyKm = it } }
+                        Box(Modifier.weight(1f)) { NumberField("Cada meses", everyMonths) { everyMonths = it } }
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val k = km.toDoubleOrNull()
-                    scope.launch { dao.updateItem(m.copy(lastKm = k, lastAt = System.currentTimeMillis())) }
-                    marking = null
+                    scope.launch {
+                        dao.updateItem(
+                            m.copy(
+                                lastKm = km.replace(",", "").toDoubleOrNull(), lastAt = System.currentTimeMillis(),
+                                intervalKm = everyKm.replace(",", "").toDoubleOrNull(),
+                                intervalDays = everyMonths.toLongOrNull()?.times(30),
+                            ),
+                        )
+                    }
+                    editing = null
                 }) { Text("Marcar hecho") }
             },
-            dismissButton = { TextButton(onClick = { marking = null }) { Text("Cancelar") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    // Save only the interval change, without marking it done.
+                    scope.launch {
+                        dao.updateItem(m.copy(intervalKm = everyKm.replace(",", "").toDoubleOrNull(), intervalDays = everyMonths.toLongOrNull()?.times(30)))
+                    }
+                    editing = null
+                }) { Text("Solo guardar intervalo") }
+            },
         )
+    }
+
+    if (editingOdo) {
+        var km by remember { mutableStateOf(odo.toLong().toString()) }
+        AlertDialog(
+            onDismissRequest = { editingOdo = false }, containerColor = NH.Tile,
+            icon = { IconTile(Icons.Rounded.Speed, NH.Lime, 52) },
+            title = { Text("Odómetro actual") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Ponlo como lo marca el tablero. Desde aquí se suman los km de tus viajes.", color = NH.Muted)
+                    NumberField("Kilómetros", km) { km = it }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    km.replace(",", "").toDoubleOrNull()?.let { k ->
+                        scope.launch { dao.updateVehicle(v.copy(odometerStartKm = k - driven / 1000.0)) }
+                    }
+                    editingOdo = false
+                }) { Text("Guardar") }
+            },
+            dismissButton = { TextButton(onClick = { editingOdo = false }) { Text("Cancelar") } },
+        )
+    }
+}
+
+@Composable
+private fun EmptyState(icon: ImageVector, title: String, body: String) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        IconTile(icon, NH.Lime, 84)
+        Spacer(Modifier.height(18.dp))
+        Text(title, color = NH.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Text(body, color = NH.Muted, fontSize = 14.sp, lineHeight = 20.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
