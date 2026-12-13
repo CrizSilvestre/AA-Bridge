@@ -15,6 +15,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -45,6 +50,10 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+
+/** A grid row that spans every column: headers, notes, buttons. */
+private val FULL: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> androidx.compose.foundation.lazy.grid.GridItemSpan =
+    { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
 
 /** Nighthawk palette, same values as Nighthawk Link. */
 object NH {
@@ -95,10 +104,11 @@ private fun DriveApp(requestPerms: () -> Unit) {
     var tab by remember { mutableStateOf(Tab.HOME) }
     var openTrip by remember { mutableStateOf<Long?>(null) }
 
+    val wide = isWide()
     Scaffold(
         containerColor = NH.Bg,
         bottomBar = {
-            if (openTrip == null) NavigationBar(containerColor = NH.Tile) {
+            if (openTrip == null && !wide) NavigationBar(containerColor = NH.Tile) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t, onClick = { tab = t },
@@ -112,7 +122,27 @@ private fun DriveApp(requestPerms: () -> Unit) {
             }
         },
     ) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize()) {
+        Row(Modifier.padding(pad).fillMaxSize()) {
+        if (wide && openTrip == null) NavigationRail(containerColor = NH.Tile, header = {
+            Spacer(Modifier.height(8.dp))
+            IconTile(Icons.Rounded.Speed, NH.Lime, 44)
+            Spacer(Modifier.height(8.dp))
+        }) {
+            Spacer(Modifier.weight(1f))
+            Tab.entries.forEach { t ->
+                NavigationRailItem(
+                    selected = tab == t, onClick = { tab = t },
+                    icon = { Icon(t.icon, contentDescription = null) }, label = { Text(t.label, fontSize = 11.sp) },
+                    colors = NavigationRailItemDefaults.colors(
+                        selectedIconColor = NH.Bg, indicatorColor = NH.Lime,
+                        unselectedIconColor = NH.Muted, unselectedTextColor = NH.Muted, selectedTextColor = NH.Lime,
+                    ),
+                )
+                Spacer(Modifier.height(6.dp))
+            }
+            Spacer(Modifier.weight(1f))
+        }
+        Box(Modifier.weight(1f).fillMaxHeight()) {
             val id = openTrip
             if (id != null) TripDetail(dao, id) { openTrip = null }
             else when (tab) {
@@ -122,14 +152,22 @@ private fun DriveApp(requestPerms: () -> Unit) {
                 Tab.SERVICE -> ServiceScreen(dao)
             }
         }
+        }
     }
+}
+
+/** Landscape on a phone, a tablet, or the car screen when the phone is mirrored. */
+@Composable
+private fun isWide(): Boolean {
+    val c = androidx.compose.ui.platform.LocalConfiguration.current
+    return c.screenWidthDp > c.screenHeightDp && c.screenWidthDp >= 600
 }
 
 // ---------- shared pieces ----------
 
 @Composable
-private fun Header(title: String, subtitle: String? = null) {
-    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp)) {
+private fun Header(title: String, subtitle: String? = null, inset: Int = 20) {
+    Column(Modifier.padding(start = inset.dp, end = inset.dp, top = 20.dp, bottom = 8.dp)) {
         Text("NIGHTHAWK DRIVE", color = NH.Lime, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
         Text(title, color = NH.Text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         if (subtitle != null) Text(subtitle, color = NH.Muted, fontSize = 14.sp)
@@ -219,59 +257,64 @@ private fun HomeScreen(dao: DriveDao, requestPerms: () -> Unit, openTrip: (Long)
     }
     val week by dao.totalsSince(weekStart).collectAsState(initial = TripTotals(0, 0.0, 0, null))
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item { Header(if (live != null) "En viaje" else "Listo para salir", vehicle?.name) }
-        item {
-            val l = live
-            if (l != null) LivePanel(l) else IdlePanel(trips.firstOrNull())
-        }
-        item {
-            Box(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-                val recording = live != null
-                Button(
-                    onClick = {
-                        if (recording) TripService.stop(ctx)
-                        else if (!TripService.hasLocationPermission(ctx)) requestPerms()
-                        else TripService.start(ctx)
-                    },
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = if (recording) NH.Track else NH.Lime, contentColor = if (recording) NH.Text else NH.Bg),
-                ) {
-                    Icon(if (recording) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (recording) "Terminar viaje" else "Iniciar viaje", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                }
+    val hero: @Composable () -> Unit = {
+        Header(if (live != null) "En viaje" else "Listo para salir", vehicle?.name)
+        val l = live
+        if (l != null) LivePanel(l) else IdlePanel(trips.firstOrNull())
+        Box(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+            val recording = live != null
+            Button(
+                onClick = {
+                    if (recording) TripService.stop(ctx)
+                    else if (!TripService.hasLocationPermission(ctx)) requestPerms()
+                    else TripService.start(ctx)
+                },
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = if (recording) NH.Track else NH.Lime, contentColor = if (recording) NH.Text else NH.Bg),
+            ) {
+                Icon(if (recording) Icons.Rounded.Stop else Icons.Rounded.PlayArrow, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text(if (recording) "Terminar viaje" else "Iniciar viaje", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-        item {
-            Text("Últimos 7 días", color = NH.Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 8.dp))
-            Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Stat("Viajes", "${week.trips}", Modifier.weight(1f))
-                Stat("Distancia", fmtKm(week.distanceM), Modifier.weight(1f), "km")
-                Stat("Puntaje", week.avgScore?.toInt()?.toString() ?: "—", Modifier.weight(1f))
-            }
+    }
+    val side: @Composable () -> Unit = {
+        Text("Últimos 7 días", color = NH.Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 8.dp))
+        Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Stat("Viajes", "${week.trips}", Modifier.weight(1f))
+            Stat("Distancia", fmtKm(week.distanceM), Modifier.weight(1f), "km")
+            Stat("Puntaje", week.avgScore?.toInt()?.toString() ?: "—", Modifier.weight(1f))
         }
-        item {
-            TileBox(Modifier.padding(20.dp).fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Info, null, tint = NH.Steel, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Modo teléfono", color = NH.Text, fontWeight = FontWeight.SemiBold)
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Medimos con GPS y giroscopio: aceleraciones, frenadas, curvas, ralentí y velocidad. " +
-                        "RPM, temperatura y el puntaje de cuidado del motor llegan cuando conectes un adaptador OBD-II. " +
-                        "Pon el teléfono en un soporte firme.",
-                    color = NH.Muted, fontSize = 13.sp, lineHeight = 18.sp,
-                )
+        TileBox(Modifier.padding(20.dp).fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Info, null, tint = NH.Steel, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Modo teléfono", color = NH.Text, fontWeight = FontWeight.SemiBold)
             }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "Medimos con GPS y giroscopio: aceleraciones, frenadas, curvas, ralentí y velocidad. " +
+                    "RPM, temperatura y el puntaje de cuidado del motor llegan cuando conectes un adaptador OBD-II. " +
+                    "Pon el teléfono en un soporte firme.",
+                color = NH.Muted, fontSize = 13.sp, lineHeight = 18.sp,
+            )
         }
-        if (trips.isNotEmpty()) item {
+        if (trips.isNotEmpty()) {
             Text("Último viaje", color = NH.Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 20.dp, bottom = 8.dp))
             TripRow(trips.first(), Modifier.padding(horizontal = 20.dp)) { openTrip(trips.first().id) }
         }
+        Spacer(Modifier.height(24.dp))
+    }
+
+    if (isWide()) {
+        // Landscape: the trip on the left, the summary on the right, each scrolling on its own.
+        Row(Modifier.fillMaxSize()) {
+            Column(Modifier.weight(1.1f).fillMaxHeight().verticalScroll(rememberScrollState())) { hero() }
+            Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(top = 12.dp)) { side() }
+        }
+    } else {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { hero(); side() }
     }
 }
 
@@ -377,16 +420,16 @@ private fun TripRow(t: Trip, modifier: Modifier = Modifier, onClick: () -> Unit)
 @Composable
 private fun TripsScreen(dao: DriveDao, open: (Long) -> Unit) {
     val trips by dao.tripsFlow().collectAsState(initial = emptyList())
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Header("Viajes", "${trips.size} registrados") }
-        if (trips.isEmpty()) item {
+    LazyVerticalGrid(GridCells.Adaptive(340.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item(span = FULL) { Header("Viajes", "${trips.size} registrados", inset = 10) }
+        if (trips.isEmpty()) item(span = FULL) {
             EmptyState(
                 Icons.Rounded.Route, "Aún no hay viajes",
                 "Inicia uno desde Inicio o conecta el carro con el registro automático. Los viajes de menos de 100 m no se guardan.",
             )
         }
-        if (trips.size >= 2) item { WeeklyChart(trips) }
-        items(trips, key = { it.id }) { t -> TripRow(t, Modifier.padding(horizontal = 20.dp)) { open(t.id) } }
+        if (trips.size >= 2) item(span = FULL) { WeeklyChart(trips) }
+        items(trips, key = { it.id }) { t -> TripRow(t, Modifier.padding(horizontal = 10.dp)) { open(t.id) } }
     }
 }
 
@@ -400,7 +443,7 @@ private fun WeeklyChart(trips: List<Trip>) {
         val to = now - w * weekMs
         trips.filter { it.startedAt in from until to }.mapNotNull { it.fuelScore }.takeIf { it.isNotEmpty() }?.average()
     }
-    TileBox(Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
+    TileBox(Modifier.padding(horizontal = 10.dp).fillMaxWidth()) {
         Text("Tendencia (8 semanas)", color = NH.Muted, fontSize = 12.sp)
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth().height(90.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
@@ -533,32 +576,32 @@ private fun FuelScreen(dao: DriveDao) {
     val scope = rememberCoroutineScope()
     val estOdo = v.odometerStartKm + driven / 1000.0
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Header("Combustible", "Consumo real con tus tanqueadas") }
-        item {
-            Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyVerticalGrid(GridCells.Adaptive(340.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item(span = FULL) { Header("Combustible", "Consumo real con tus tanqueadas", inset = 10) }
+        item(span = FULL) {
+            Row(Modifier.padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Stat("Rendimiento", economy?.let { String.format(Locale.US, "%.1f", it.kmPerL) } ?: "—", Modifier.weight(1f), "km/L")
                 Stat("Costo por km", economy?.costPerKm?.let { String.format(Locale.US, "%.1f", it) } ?: "—", Modifier.weight(1f), "RD$")
             }
         }
-        item {
+        item(span = FULL) {
             Text(
                 if (economy == null) "Llena el tanque completo dos veces y anota cada tanqueada: con eso sale tu consumo real, sin OBD."
                 else "Medido en ${economy.km.toInt()} km y ${String.format(Locale.US, "%.0f", economy.liters)} L (método tanque lleno a tanque lleno).",
-                color = NH.Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 20.dp),
+                color = NH.Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 10.dp),
             )
         }
-        item {
+        item(span = FULL) {
             Button(
-                onClick = { adding = true }, modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(52.dp),
+                onClick = { adding = true }, modifier = Modifier.padding(horizontal = 10.dp).fillMaxWidth().height(52.dp),
                 shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = NH.Lime, contentColor = NH.Bg),
             ) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(6.dp)); Text("Anotar tanqueada", fontWeight = FontWeight.SemiBold) }
         }
-        if (fills.isEmpty()) item {
+        if (fills.isEmpty()) item(span = FULL) {
             EmptyState(Icons.Rounded.LocalGasStation, "Sin tanqueadas", "Anota cada vez que eches combustible. Con dos tanques llenos sale tu consumo real.")
         }
         items(fills, key = { it.id }) { f ->
-            TileBox(Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
+            TileBox(Modifier.padding(horizontal = 10.dp).fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconTile(Icons.Rounded.LocalGasStation, if (f.fullTank) NH.Lime else NH.Steel)
                     Spacer(Modifier.width(14.dp))
@@ -704,10 +747,10 @@ private fun ServiceScreen(dao: DriveDao) {
     val soon = rows.count { it.first.lastAt != null && it.second.state == DueState.SOON }
     val never = rows.count { it.first.lastKm == null && it.first.lastAt == null }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Header("Mantenimiento") }
-        item {
-            TileBox(Modifier.padding(horizontal = 20.dp).fillMaxWidth(), onClick = { editingOdo = true }) {
+    LazyVerticalGrid(GridCells.Adaptive(340.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item(span = FULL) { Header("Mantenimiento", inset = 10) }
+        item(span = FULL) {
+            TileBox(Modifier.padding(horizontal = 10.dp).fillMaxWidth(), onClick = { editingOdo = true }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconTile(Icons.Rounded.Speed, NH.Lime, 52)
                     Spacer(Modifier.width(14.dp))
@@ -720,18 +763,18 @@ private fun ServiceScreen(dao: DriveDao) {
                 }
             }
         }
-        item {
-            Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item(span = FULL) {
+            Row(Modifier.padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (due > 0) Chip("$due vencido${if (due > 1) "s" else ""}", NH.Red)
                 if (soon > 0) Chip("$soon pronto", NH.Amber)
                 if (never > 0) Chip("$never sin registro", NH.Steel)
                 if (due == 0 && soon == 0 && never == 0) Chip("Todo al día", NH.Lime)
             }
         }
-        if (never > 0) item {
+        if (never > 0) item(span = FULL) {
             Text(
                 "Toca cada servicio y marca cuándo se hizo por última vez. Los intervalos son típicos de un 1.5T; ajústalos al manual o a tu taller.",
-                color = NH.Muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 20.dp),
+                color = NH.Muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 10.dp),
             )
         }
         items(rows, key = { it.first.id }) { (m, d, frac) ->
@@ -743,7 +786,7 @@ private fun ServiceScreen(dao: DriveDao) {
                 else -> NH.Lime
             }
             val every = listOfNotNull(m.intervalKm?.let { "${miles(it)} km" }, m.intervalDays?.let { "${it / 30} meses" }).joinToString(" o ")
-            TileBox(Modifier.padding(horizontal = 20.dp).fillMaxWidth(), onClick = { editing = m }) {
+            TileBox(Modifier.padding(horizontal = 10.dp).fillMaxWidth(), onClick = { editing = m }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconTile(serviceIcon(m.name), color)
                     Spacer(Modifier.width(14.dp))
