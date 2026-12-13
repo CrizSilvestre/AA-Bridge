@@ -287,6 +287,9 @@ private fun IdlePanel(last: Trip?) {
 
 @Composable
 private fun LivePanel(l: dev.csilvestre.drive.service.LiveTrip) {
+    // Tick every second so the trip time runs even while GPS is still searching.
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); now = System.currentTimeMillis() } }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).background(if (l.gpsOk) NH.Lime else NH.Amber, CircleShape))
@@ -306,7 +309,7 @@ private fun LivePanel(l: dev.csilvestre.drive.service.LiveTrip) {
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Stat("Distancia", fmtKm(l.distanceM), Modifier.weight(1f), "km")
-            Stat("Tiempo", fmtDur(System.currentTimeMillis() - l.startedAt), Modifier.weight(1f))
+            Stat("Tiempo", fmtDur(now - l.startedAt), Modifier.weight(1f))
             Stat("Eventos", "${l.events}", Modifier.weight(1f))
         }
         l.lastTip?.let {
