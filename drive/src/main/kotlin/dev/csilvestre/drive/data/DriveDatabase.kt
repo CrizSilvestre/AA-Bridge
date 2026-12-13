@@ -144,6 +144,7 @@ interface DriveDao {
     // Fuel
     @Insert suspend fun insertFill(f: FuelFill): Long
     @Query("DELETE FROM FuelFill WHERE id = :id") suspend fun deleteFill(id: Long)
+    @Update suspend fun updateFill(f: FuelFill)
     @Query("SELECT * FROM FuelFill WHERE vehicleId = :vehicleId ORDER BY odometerKm DESC") fun fillsFlow(vehicleId: Long): Flow<List<FuelFill>>
 
     // Maintenance

@@ -677,6 +677,7 @@ private fun FuelScreen(dao: DriveDao) {
     val driven by remember(dao, v.id) { dao.totalDistanceFlow(v.id) }.collectAsState(initial = 0.0)
     val economy = remember(fills) { FuelEconomy.average(fills.map { FuelFillIn(it.odometerKm, it.liters, it.fullTank, it.priceTotal) }) }
     var adding by remember { mutableStateOf(false) }
+    var editingFill by remember { mutableStateOf<FuelFill?>(null) }
     val scope = rememberCoroutineScope()
     val estOdo = v.odometerStartKm + driven / 1000.0
 
@@ -705,7 +706,7 @@ private fun FuelScreen(dao: DriveDao) {
             EmptyState(Icons.Rounded.LocalGasStation, "Sin tanqueadas", "Anota cada vez que eches combustible. Con dos tanques llenos sale tu consumo real.")
         }
         items(fills, key = { it.id }) { f ->
-            TileBox(Modifier.padding(horizontal = 10.dp).fillMaxWidth()) {
+            TileBox(Modifier.padding(horizontal = 10.dp).fillMaxWidth(), onClick = { editingFill = f }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconTile(Icons.Rounded.LocalGasStation, if (f.fullTank) NH.Lime else NH.Steel)
                     Spacer(Modifier.width(14.dp))
@@ -722,9 +723,54 @@ private fun FuelScreen(dao: DriveDao) {
             }
         }
     }
-    if (adding) FillDialog(estOdo, { adding = false }) { odo, liters, price, full ->
-        scope.launch { dao.insertFill(FuelFill(0, v.id, System.currentTimeMillis(), odo, liters, price, full)) }
+    if (adding) FillDialog(null, estOdo, { adding = false }) { at, odo, liters, price, full ->
+        scope.launch { dao.insertFill(FuelFill(0, v.id, at, odo, liters, price, full)) }
         adding = false
+    }
+    editingFill?.let { f ->
+        FillDialog(f, estOdo, { editingFill = null }) { at, odo, liters, price, full ->
+            scope.launch { dao.updateFill(f.copy(at = at, odometerKm = odo, liters = liters, priceTotal = price, fullTank = full)) }
+            editingFill = null
+        }
+    }
+}
+
+/** A date button that opens the Nighthawk calendar. Past dates and today only. */
+@Composable
+private fun DateField(value: Long, onChange: (Long) -> Unit) {
+    var picking by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+        Icon(Icons.Rounded.CalendarMonth, null, tint = NH.Lime, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(fullDate.format(Date(value)).replaceFirstChar { it.uppercase() }, color = NH.Text, modifier = Modifier.weight(1f))
+        Text("Cambiar", color = NH.Lime, fontSize = 13.sp)
+    }
+    if (picking) {
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = localToUtcDay(value),
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= localToUtcDay(System.currentTimeMillis())
+            },
+        )
+        DatePickerDialog(
+            onDismissRequest = { picking = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { onChange(utcDayToLocalNoon(it)) }
+                    picking = false
+                }) { Text("Listo") }
+            },
+            dismissButton = { TextButton(onClick = { picking = false }) { Text("Cancelar") } },
+            colors = DatePickerDefaults.colors(containerColor = NH.Tile),
+        ) {
+            DatePicker(
+                state = state, showModeToggle = true,
+                colors = DatePickerDefaults.colors(
+                    containerColor = NH.Tile, selectedDayContainerColor = NH.Lime, selectedDayContentColor = NH.Bg,
+                    todayDateBorderColor = NH.Lime, todayContentColor = NH.Lime,
+                ),
+            )
+        }
     }
 }
 
@@ -737,29 +783,36 @@ private fun NumberField(label: String, value: String, onChange: (String) -> Unit
 }
 
 @Composable
-private fun FillDialog(estOdo: Double, dismiss: () -> Unit, save: (Double, Double, Double?, Boolean) -> Unit) {
-    var odo by remember { mutableStateOf(estOdo.toInt().toString()) }
-    var liters by remember { mutableStateOf("") }
-    var price by remember { mutableStateOf("") }
-    var full by remember { mutableStateOf(true) }
-    val o = odo.replace(",", ".").toDoubleOrNull()
+private fun FillDialog(existing: FuelFill?, estOdo: Double, dismiss: () -> Unit, save: (at: Long, odo: Double, liters: Double, price: Double?, full: Boolean) -> Unit) {
+    fun num(d: Double?) = d?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: ""
+    var at by remember { mutableStateOf(existing?.at ?: System.currentTimeMillis()) }
+    var odo by remember { mutableStateOf(existing?.odometerKm?.let(::num) ?: estOdo.toLong().toString()) }
+    var liters by remember { mutableStateOf(num(existing?.liters)) }
+    var price by remember { mutableStateOf(num(existing?.priceTotal)) }
+    var full by remember { mutableStateOf(existing?.fullTank ?: true) }
+    val o = odo.replace(",", "").toDoubleOrNull()
     val l = liters.replace(",", ".").toDoubleOrNull()
     AlertDialog(
         onDismissRequest = dismiss, containerColor = NH.Tile,
-        title = { Text("Tanqueada") },
+        icon = { IconTile(Icons.Rounded.LocalGasStation, NH.Lime, 52) },
+        title = { Text(if (existing == null) "Tanqueada" else "Editar tanqueada") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                NumberField("Odómetro (km)", odo) { odo = it }
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("¿Cuándo echaste combustible?", color = NH.Muted, fontSize = 13.sp)
+                DateField(at) { at = it }
+                NumberField("Odómetro ese día (km)", odo) { odo = it }
                 NumberField("Litros", liters) { liters = it }
                 NumberField("Total pagado RD$ (opcional)", price) { price = it }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(full, { full = it })
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { full = !full }) {
+                    Checkbox(full, { full = it }, colors = CheckboxDefaults.colors(checkedColor = NH.Lime, checkmarkColor = NH.Bg))
                     Text("Llené el tanque completo")
                 }
-                Text("Odómetro estimado por tus viajes: ${estOdo.toInt()} km. Corrígelo con el del tablero.", color = NH.Muted, fontSize = 12.sp)
+                if (existing == null) Text("Odómetro estimado por tus viajes: ${miles(estOdo)} km. Si la anotas otro día, pon el del día que tanqueaste.", color = NH.Muted, fontSize = 12.sp)
             }
         },
-        confirmButton = { TextButton(enabled = o != null && l != null && l > 0, onClick = { save(o!!, l!!, price.replace(",", ".").toDoubleOrNull(), full) }) { Text("Guardar") } },
+        confirmButton = {
+            TextButton(enabled = o != null && l != null && l > 0, onClick = { save(at, o!!, l!!, price.replace(",", "").toDoubleOrNull(), full) }) { Text("Guardar") }
+        },
         dismissButton = { TextButton(onClick = dismiss) { Text("Cancelar") } },
     )
 }
@@ -927,7 +980,6 @@ private fun ServiceScreen(dao: DriveDao) {
         var everyKm by remember(m.id) { mutableStateOf(m.intervalKm?.toLong()?.toString() ?: "") }
         var everyMonths by remember(m.id) { mutableStateOf(m.intervalDays?.let { (it / 30).toString() } ?: "") }
         var doneAt by remember(m.id) { mutableStateOf(System.currentTimeMillis()) }
-        var pickingDate by remember(m.id) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { editing = null }, containerColor = NH.Tile,
             icon = { IconTile(serviceIcon(m.name), NH.Lime, 52) },
@@ -935,15 +987,7 @@ private fun ServiceScreen(dao: DriveDao) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("¿Cuándo se hizo y con cuántos km?", color = NH.Muted)
-                    OutlinedButton(
-                        onClick = { pickingDate = true }, modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Icon(Icons.Rounded.CalendarMonth, null, tint = NH.Lime, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(fullDate.format(Date(doneAt)).replaceFirstChar { it.uppercase() }, color = NH.Text, modifier = Modifier.weight(1f))
-                        Text("Cambiar", color = NH.Lime, fontSize = 13.sp)
-                    }
+                    DateField(doneAt) { doneAt = it }
                     NumberField("Odómetro ese día (km)", km) { km = it }
                     Text("Intervalo (deja vacío lo que no aplique)", color = NH.Muted, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -976,34 +1020,6 @@ private fun ServiceScreen(dao: DriveDao) {
                 }) { Text("Solo guardar intervalo") }
             },
         )
-        if (pickingDate) {
-            val state = rememberDatePickerState(
-                initialSelectedDateMillis = localToUtcDay(doneAt),
-                selectableDates = object : SelectableDates {
-                    // A service can't be done in the future.
-                    override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= localToUtcDay(System.currentTimeMillis())
-                },
-            )
-            DatePickerDialog(
-                onDismissRequest = { pickingDate = false },
-                confirmButton = {
-                    TextButton(onClick = {
-                        state.selectedDateMillis?.let { doneAt = utcDayToLocalNoon(it) }
-                        pickingDate = false
-                    }) { Text("Listo") }
-                },
-                dismissButton = { TextButton(onClick = { pickingDate = false }) { Text("Cancelar") } },
-                colors = DatePickerDefaults.colors(containerColor = NH.Tile),
-            ) {
-                DatePicker(
-                    state = state, showModeToggle = true,
-                    colors = DatePickerDefaults.colors(
-                        containerColor = NH.Tile, selectedDayContainerColor = NH.Lime, selectedDayContentColor = NH.Bg,
-                        todayDateBorderColor = NH.Lime, todayContentColor = NH.Lime,
-                    ),
-                )
-            }
-        }
     }
 
     if (editingOdo) {
