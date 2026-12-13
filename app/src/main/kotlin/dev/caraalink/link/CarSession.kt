@@ -122,6 +122,7 @@ class CarSession(
         AndroidAutoServer.cancelNeedsTap(context)
         dev.caraalink.aa.AaReconnectBus.onVideoSettingsChanged = null
         dev.caraalink.turbo.TurboCalibration.runner = null
+        if (driveTripStarted) runCatching { dev.csilvestre.drive.service.TripService.stop(context) }
         // Closing an Android Auto connection mid-handshake wedges its server ("Already connected" later).
         if (!keepAndroidAuto) dev.caraalink.aa.AaSessionProbe.active?.stop()
         aaDecoder?.stop()
@@ -453,6 +454,7 @@ class CarSession(
         encoder = enc
         display.attach(enc.inputSurface, config.encodeWidth, config.encodeHeight)
         dev.caraalink.turbo.TurboCalibration.runner = ::runTurboCalibration
+        startDriveTripOnce()
         // First point the car display exists; once per session, since every CONFIG_CAPTURE lands here.
         if (!autoLaunchedAa) {
             autoLaunchedAa = true
@@ -524,6 +526,22 @@ class CarSession(
     }
 
     private val watchdog = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private var driveTripStarted = false
+
+    /** The car screen is up: let Nighthawk Drive record this drive, once per session. */
+    private fun startDriveTripOnce() {
+        if (driveTripStarted || !dev.caraalink.settings.AppSettings.driveAutoTrip(context)) return
+        if (!dev.csilvestre.drive.service.TripService.hasLocationPermission(context)) return
+        driveTripStarted = true
+        try {
+            dev.csilvestre.drive.service.TripService.start(context, auto = true)
+            logger.log("Nighthawk Drive: trip started with the car link")
+        } catch (e: Exception) {
+            // Android can refuse a location service started from the background; the user can start it by hand.
+            logger.log("Nighthawk Drive: could not start trip: $e")
+        }
+    }
 
     /** Re-runs the current capture config so the encoder picks up a new bitrate/fps. */
     private fun rebuildEncoder() {

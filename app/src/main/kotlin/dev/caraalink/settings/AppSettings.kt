@@ -100,6 +100,9 @@ object AppSettings {
     fun turboCalibrationResult(context: Context): String? =
         prefs(context).getString("turbo_calibration_result", null)
 
+    /** Nighthawk Drive records a trip on its own while the car link is up. */
+    fun driveAutoTrip(context: Context): Boolean = prefs(context).getBoolean("drive_auto_trip", true)
+
     fun videoBitrateKbps(context: Context): Int =
         prefs(context).getString("video_bitrate_kbps", "6000")?.toIntOrNull() ?: 6000
 

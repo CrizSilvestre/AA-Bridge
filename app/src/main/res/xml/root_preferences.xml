@@ -7,6 +7,11 @@
             android:title="Modo Turbo (Nighthawk)"
             android:summary="Android Auto a 60 fps en 720p, codificador hasta 60 fps si el carro lo acepta y menos cola de cuadros. Si va peor o se traba, apágalo."
             android:defaultValue="false" />
+        <SwitchPreferenceCompat
+            android:key="drive_auto_trip"
+            android:title="Nighthawk Drive: registrar viaje automáticamente"
+            android:summary="Al conectar el carro empieza a registrar el viaje y al desconectar lo termina. Necesita el permiso de ubicación de Nighthawk Drive."
+            android:defaultValue="true" />
         <Preference
             android:key="turbo_calibrate"
             android:title="Calibrar Turbo automáticamente"
