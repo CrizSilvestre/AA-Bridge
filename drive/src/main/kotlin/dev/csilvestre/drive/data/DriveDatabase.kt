@@ -152,6 +152,20 @@ interface DriveDao {
     @Query("DELETE FROM MaintenanceItem WHERE id = :id") suspend fun deleteItem(id: Long)
     @Query("SELECT * FROM MaintenanceItem WHERE vehicleId = :vehicleId ORDER BY name") fun itemsFlow(vehicleId: Long): Flow<List<MaintenanceItem>>
     @Query("SELECT COUNT(*) FROM MaintenanceItem WHERE vehicleId = :vehicleId") suspend fun itemCount(vehicleId: Long): Int
+
+    // Backup and export
+    @Query("SELECT * FROM Vehicle") suspend fun allVehicles(): List<Vehicle>
+    @Query("SELECT * FROM Trip ORDER BY startedAt") suspend fun allTrips(): List<Trip>
+    @Query("SELECT * FROM Event ORDER BY tripId, startMs") suspend fun allEvents(): List<Event>
+    @Query("SELECT * FROM FuelFill ORDER BY at") suspend fun allFills(): List<FuelFill>
+    @Query("SELECT * FROM MaintenanceItem") suspend fun allItems(): List<MaintenanceItem>
+    @Query("SELECT COUNT(*) FROM Event WHERE tripId = :tripId AND type = :type") suspend fun eventCount(tripId: Long, type: String): Int
+    @Query("DELETE FROM Sample") suspend fun wipeSamples()
+    @Query("DELETE FROM Event") suspend fun wipeEvents()
+    @Query("DELETE FROM Trip") suspend fun wipeTrips()
+    @Query("DELETE FROM FuelFill") suspend fun wipeFills()
+    @Query("DELETE FROM MaintenanceItem") suspend fun wipeItems()
+    @Query("DELETE FROM Vehicle") suspend fun wipeVehicles()
 }
 
 @Database(entities = [Vehicle::class, Trip::class, Sample::class, Event::class, FuelFill::class, MaintenanceItem::class], version = 1, exportSchema = false)

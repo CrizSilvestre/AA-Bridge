@@ -63,6 +63,8 @@ class TripService : Service(), LocationListener, SensorEventListener {
         val live: StateFlow<LiveTrip?> = _live
 
         fun start(context: Context, auto: Boolean = false) {
+            // Without location the service couldn't go foreground and Android would kill the app.
+            if (!hasLocationPermission(context)) return
             val i = Intent(context, TripService::class.java).setAction(ACTION_START).putExtra(EXTRA_AUTO, auto)
             ContextCompat.startForegroundService(context, i)
         }
@@ -107,6 +109,7 @@ class TripService : Service(), LocationListener, SensorEventListener {
     @SuppressLint("MissingPermission")
     private fun beginTrip() {
         if (!hasLocationPermission(this)) { stopSelf(); return }
+        CarBluetoothReceiver.dismiss(this)
         startInForeground()
         recording = true
         dao = DriveDatabase.get(this).dao()
@@ -241,7 +244,7 @@ class TripService : Service(), LocationListener, SensorEventListener {
         lastTip = text
         if (severity == Severity.INFO && kind != "IDLE") return // info-level events are shown, not spoken
         if (!gate.allow(kind, severity, System.currentTimeMillis())) return
-        if (ttsReady) tts?.speak(text, TextToSpeech.QUEUE_ADD, null, kind)
+        if (ttsReady && DrivePrefs.voice(this)) tts?.speak(text, TextToSpeech.QUEUE_ADD, null, kind)
     }
 
     private suspend fun flushSamples() {

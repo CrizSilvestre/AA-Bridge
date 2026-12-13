@@ -3,6 +3,10 @@
 package dev.csilvestre.drive.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -93,7 +97,8 @@ private enum class Tab(val label: String, val icon: ImageVector) {
     HOME("Inicio", Icons.Rounded.Speed),
     TRIPS("Viajes", Icons.Rounded.Route),
     FUEL("Combustible", Icons.Rounded.LocalGasStation),
-    SERVICE("Mantenimiento", Icons.Rounded.Build),
+    SERVICE("Servicio", Icons.Rounded.Build),
+    SETTINGS("Ajustes", Icons.Rounded.Tune),
 }
 
 @Composable
@@ -105,6 +110,10 @@ private fun DriveApp(requestPerms: () -> Unit) {
     var openTrip by remember { mutableStateOf<Long?>(null) }
 
     val wide = isWide()
+    // Back closes a trip first, then returns to Inicio, then leaves the app.
+    androidx.activity.compose.BackHandler(enabled = openTrip != null || tab != Tab.HOME) {
+        if (openTrip != null) openTrip = null else tab = Tab.HOME
+    }
     Scaffold(
         containerColor = NH.Bg,
         bottomBar = {
@@ -150,6 +159,7 @@ private fun DriveApp(requestPerms: () -> Unit) {
                 Tab.TRIPS -> TripsScreen(dao) { openTrip = it }
                 Tab.FUEL -> FuelScreen(dao)
                 Tab.SERVICE -> ServiceScreen(dao)
+                Tab.SETTINGS -> SettingsScreen(dao)
             }
         }
         }
@@ -250,8 +260,8 @@ private fun eventIcon(type: String) = when (type) {
 private fun HomeScreen(dao: DriveDao, requestPerms: () -> Unit, openTrip: (Long) -> Unit) {
     val ctx = LocalContext.current
     val live by TripService.live.collectAsState()
-    val trips by dao.tripsFlow().collectAsState(initial = emptyList())
-    val vehicle by dao.vehicleFlow().collectAsState(initial = null)
+    val trips by remember(dao) { dao.tripsFlow() }.collectAsState(initial = emptyList())
+    val vehicle by remember(dao) { dao.vehicleFlow() }.collectAsState(initial = null)
     val weekStart = remember {
         Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -7) }.timeInMillis
     }
@@ -419,7 +429,7 @@ private fun TripRow(t: Trip, modifier: Modifier = Modifier, onClick: () -> Unit)
 
 @Composable
 private fun TripsScreen(dao: DriveDao, open: (Long) -> Unit) {
-    val trips by dao.tripsFlow().collectAsState(initial = emptyList())
+    val trips by remember(dao) { dao.tripsFlow() }.collectAsState(initial = emptyList())
     LazyVerticalGrid(GridCells.Adaptive(340.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item(span = FULL) { Header("Viajes", "${trips.size} registrados", inset = 10) }
         if (trips.isEmpty()) item(span = FULL) {
@@ -461,74 +471,162 @@ private fun WeeklyChart(trips: List<Trip>) {
 private fun TripDetail(dao: DriveDao, id: Long, back: () -> Unit) {
     var trip by remember { mutableStateOf<Trip?>(null) }
     var samples by remember { mutableStateOf<List<Sample>>(emptyList()) }
-    val events by dao.eventsFlow(id).collectAsState(initial = emptyList())
+    val events by remember(dao, id) { dao.eventsFlow(id) }.collectAsState(initial = emptyList())
+    var confirmDelete by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     LaunchedEffect(id) { trip = dao.trip(id); samples = dao.samples(id) }
     val t = trip
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Row(Modifier.padding(start = 8.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Volver", tint = NH.Text) }
+
+    val topBar: @Composable () -> Unit = {
+        Row(Modifier.padding(start = 8.dp, top = 12.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Volver", tint = NH.Text) }
+            Column(Modifier.weight(1f)) {
                 Text(t?.let { dateFmt.format(Date(it.startedAt)).replaceFirstChar { c -> c.uppercase() } } ?: "", color = NH.Text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                if (t?.endedAt != null) Text(
+                    "${SimpleDateFormat("HH:mm", Locale.US).format(Date(t.startedAt))} – ${SimpleDateFormat("HH:mm", Locale.US).format(Date(t.endedAt))}",
+                    color = NH.Muted, fontSize = 13.sp,
+                )
             }
+            IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Rounded.DeleteOutline, "Borrar viaje", tint = NH.Muted) }
         }
-        if (t == null) return@LazyColumn
-        item {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                ScoreRing(t.fuelScore, 170, "eficiencia")
-            }
+    }
+    if (t == null) { topBar(); return }
+
+    val summary: @Composable () -> Unit = {
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            ScoreRing(t.fuelScore, 170, "eficiencia")
         }
-        item {
-            Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Stat("Distancia", fmtKm(t.distanceM), Modifier.weight(1f), "km")
-                Stat("Duración", fmtDur((t.endedAt ?: t.startedAt) - t.startedAt), Modifier.weight(1f))
-            }
+        Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Stat("Distancia", fmtKm(t.distanceM), Modifier.weight(1f), "km")
+            Stat("Duración", fmtDur((t.endedAt ?: t.startedAt) - t.startedAt), Modifier.weight(1f))
         }
-        item {
-            Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Stat("Vel. media", "${t.avgMovingKmh.toInt()}", Modifier.weight(1f), "km/h")
-                Stat("Vel. máx", "${t.maxSpeedKmh.toInt()}", Modifier.weight(1f), "km/h")
-                Stat("Ralentí", fmtDur(t.idleMs), Modifier.weight(1f))
-            }
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Stat("Vel. media", "${t.avgMovingKmh.toInt()}", Modifier.weight(1f), "km/h")
+            Stat("Vel. máx", "${t.maxSpeedKmh.toInt()}", Modifier.weight(1f), "km/h")
+            Stat("Ralentí", fmtDur(t.idleMs), Modifier.weight(1f))
         }
-        if (samples.size > 2) item { SpeedChart(samples, events) }
+        Spacer(Modifier.height(10.dp))
         val reasons = t.scoreReasons.split("|").filter { it.contains(":") }
-        item {
-            TileBox(Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
-                Text("Qué restó puntos", color = NH.Muted, fontSize = 12.sp)
-                Spacer(Modifier.height(6.dp))
-                if (reasons.isEmpty()) Text("Nada. Manejo suave y constante.", color = NH.Lime)
-                reasons.forEach {
-                    val (label, pts) = it.split(":")
-                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                        Text(label, color = NH.Text, modifier = Modifier.weight(1f))
-                        Text("−$pts", color = NH.Amber, fontWeight = FontWeight.SemiBold)
-                    }
+        TileBox(Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
+            Text("Qué restó puntos", color = NH.Muted, fontSize = 12.sp)
+            Spacer(Modifier.height(6.dp))
+            if (reasons.isEmpty()) Text("Nada. Manejo suave y constante.", color = NH.Lime)
+            reasons.forEach {
+                val (label, pts) = it.split(":")
+                Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                    Text(label, color = NH.Text, modifier = Modifier.weight(1f))
+                    Text("−$pts", color = NH.Amber, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
-        item { Text("Eventos (${events.size})", color = NH.Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 20.dp, top = 6.dp)) }
-        items(events, key = { it.id }) { e ->
-            TileBox(Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
+    }
+    val charts: @Composable () -> Unit = {
+        if (samples.count { it.lat != null } > 2) { RouteCard(samples, events); Spacer(Modifier.height(10.dp)) }
+        if (samples.size > 2) { SpeedChart(samples, events); Spacer(Modifier.height(10.dp)) }
+        Text("Eventos (${events.size})", color = NH.Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 20.dp, top = 6.dp, bottom = 8.dp))
+        if (events.isEmpty()) Text("Ninguno en este viaje.", color = NH.Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp))
+        events.forEach { e ->
+            TileBox(Modifier.padding(horizontal = 20.dp, vertical = 5.dp).fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(eventIcon(e.type), null, tint = if (e.severity == "INFO") NH.Steel else NH.Amber, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(10.dp))
+                    IconTile(eventIcon(e.type), if (e.severity == "INFO") NH.Steel else NH.Amber, 40)
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(eventLabel(e.type), color = NH.Text, fontWeight = FontWeight.SemiBold)
                         val detail = when (e.type) {
                             "LONG_IDLE" -> fmtDur(e.durationMs)
                             "OVERSPEED" -> "máx ${e.peak.toInt()} km/h · ${e.durationMs / 1000} s"
-                            else -> String.format(Locale.US, "%.2f g", e.peak)
+                            else -> String.format(Locale.US, "%.2f g", kotlin.math.abs(e.peak))
                         }
                         Text("${SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(e.startMs))} · $detail", color = NH.Muted, fontSize = 13.sp)
                     }
                 }
             }
         }
-        item {
-            TextButton(
-                onClick = { kotlinx.coroutines.MainScope().launch { dao.deleteSamples(id); dao.deleteEvents(id); dao.deleteTrip(id); back() } },
-                modifier = Modifier.padding(horizontal = 12.dp),
-            ) { Text("Borrar este viaje", color = NH.Red) }
+        Spacer(Modifier.height(24.dp))
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        topBar()
+        if (isWide()) {
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())) { summary(); Spacer(Modifier.height(24.dp)) }
+                Column(Modifier.weight(1.2f).fillMaxHeight().verticalScroll(rememberScrollState())) { charts() }
+            }
+        } else {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                summary(); Spacer(Modifier.height(10.dp)); charts()
+            }
+        }
+    }
+
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false }, containerColor = NH.Tile,
+        icon = { IconTile(Icons.Rounded.DeleteOutline, NH.Red, 52) },
+        title = { Text("¿Borrar este viaje?") },
+        text = { Text("Se borran su ruta, sus eventos y su puntaje. No se puede deshacer.", color = NH.Muted) },
+        confirmButton = {
+            TextButton(onClick = {
+                confirmDelete = false
+                scope.launch { dao.deleteSamples(id); dao.deleteEvents(id); dao.deleteTrip(id); back() }
+            }) { Text("Borrar", color = NH.Red) }
+        },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
+    )
+}
+
+/**
+ * The route drawn from the trip's own GPS points, no map tiles (works offline): coloured by speed,
+ * start and end marked, events where they happened.
+ */
+@Composable
+private fun RouteCard(samples: List<Sample>, events: List<Event>) {
+    val pts = remember(samples) { samples.filter { it.lat != null && it.lon != null } }
+    TileBox(Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Ruta", color = NH.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Box(Modifier.size(8.dp).background(NH.Steel, CircleShape)); Text(" salida  ", color = NH.Muted, fontSize = 11.sp)
+            Box(Modifier.size(8.dp).background(NH.Lime, CircleShape)); Text(" llegada  ", color = NH.Muted, fontSize = 11.sp)
+            Box(Modifier.size(8.dp).background(NH.Amber, CircleShape)); Text(" evento", color = NH.Muted, fontSize = 11.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+        Canvas(Modifier.fillMaxWidth().height(220.dp)) {
+            val lat0 = pts.sumOf { it.lat!! } / pts.size
+            val k = kotlin.math.cos(Math.toRadians(lat0))
+            fun x(lon: Double) = lon * k
+            val minX = pts.minOf { x(it.lon!!) }; val maxX = pts.maxOf { x(it.lon!!) }
+            val minY = pts.minOf { it.lat!! }; val maxY = pts.maxOf { it.lat!! }
+            val span = maxOf(maxX - minX, maxY - minY, 1e-5)
+            val pad = 18f
+            val scale = minOf((size.width - 2 * pad) / (maxX - minX).coerceAtLeast(1e-9), (size.height - 2 * pad) / (maxY - minY).coerceAtLeast(1e-9))
+                .let { if (it.isInfinite() || it.isNaN()) ((minOf(size.width, size.height) - 2 * pad) / span) else it }
+            val ox = (size.width - (maxX - minX) * scale) / 2
+            val oy = (size.height - (maxY - minY) * scale) / 2
+            fun at(lat: Double, lon: Double) = Offset((ox + (x(lon) - minX) * scale).toFloat(), (size.height - oy - (lat - minY) * scale).toFloat())
+
+            // Faint grid so the shape reads as a map.
+            val step = size.width / 8
+            var gx = step; while (gx < size.width) { drawLine(NH.Track, Offset(gx, 0f), Offset(gx, size.height), 1f); gx += step }
+            var gy = step; while (gy < size.height) { drawLine(NH.Track, Offset(0f, gy), Offset(size.width, gy), 1f); gy += step }
+
+            // Glow under the line, then the line coloured by speed.
+            val path = Path()
+            pts.forEachIndexed { i, s -> val o = at(s.lat!!, s.lon!!); if (i == 0) path.moveTo(o.x, o.y) else path.lineTo(o.x, o.y) }
+            drawPath(path, NH.Lime.copy(alpha = 0.15f), style = Stroke(14f, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
+            for (i in 1 until pts.size) {
+                val v = pts[i].gpsSpeedKmh ?: 0.0
+                drawLine(if (v >= 110) NH.Amber else NH.Lime, at(pts[i - 1].lat!!, pts[i - 1].lon!!), at(pts[i].lat!!, pts[i].lon!!), 5f, cap = StrokeCap.Round)
+            }
+            events.forEach { e ->
+                if (e.lat != null && e.lon != null) {
+                    val o = at(e.lat, e.lon)
+                    drawCircle(NH.Bg, 10f, o); drawCircle(if (e.severity == "INFO") NH.Steel else NH.Amber, 7f, o)
+                }
+            }
+            val a = at(pts.first().lat!!, pts.first().lon!!)
+            val b = at(pts.last().lat!!, pts.last().lon!!)
+            drawCircle(NH.Bg, 13f, a); drawCircle(NH.Steel, 9f, a)
+            drawCircle(NH.Bg, 13f, b); drawCircle(NH.Lime, 9f, b)
         }
     }
 }
@@ -554,7 +652,13 @@ private fun SpeedChart(samples: List<Sample>, events: List<Event>) {
                 val y = h - ((s.gpsSpeedKmh ?: 0.0) / maxV).toFloat() * h
                 if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
-            drawPath(path, NH.Lime, style = Stroke(3f))
+            // Soft fill under the curve, then the line on top.
+            val area = Path().apply {
+                addPath(path)
+                lineTo(w, h); lineTo(0f, h); close()
+            }
+            drawPath(area, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(NH.Lime.copy(alpha = 0.28f), Color.Transparent)))
+            drawPath(path, NH.Lime, style = Stroke(4f, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
             events.forEach { e ->
                 val x = ((e.startMs - t0).toFloat() / span * w).coerceIn(0f, w)
                 drawCircle(if (e.severity == "INFO") NH.Steel else NH.Amber, 6f, Offset(x, h - 6f))
@@ -567,10 +671,10 @@ private fun SpeedChart(samples: List<Sample>, events: List<Event>) {
 
 @Composable
 private fun FuelScreen(dao: DriveDao) {
-    val vehicle by dao.vehicleFlow().collectAsState(initial = null)
+    val vehicle by remember(dao) { dao.vehicleFlow() }.collectAsState(initial = null)
     val v = vehicle ?: return
-    val fills by dao.fillsFlow(v.id).collectAsState(initial = emptyList())
-    val driven by dao.totalDistanceFlow(v.id).collectAsState(initial = 0.0)
+    val fills by remember(dao, v.id) { dao.fillsFlow(v.id) }.collectAsState(initial = emptyList())
+    val driven by remember(dao, v.id) { dao.totalDistanceFlow(v.id) }.collectAsState(initial = 0.0)
     val economy = remember(fills) { FuelEconomy.average(fills.map { FuelFillIn(it.odometerKm, it.liters, it.fullTank, it.priceTotal) }) }
     var adding by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -716,10 +820,10 @@ private fun Chip(label: String, color: Color) {
 
 @Composable
 private fun ServiceScreen(dao: DriveDao) {
-    val vehicle by dao.vehicleFlow().collectAsState(initial = null)
+    val vehicle by remember(dao) { dao.vehicleFlow() }.collectAsState(initial = null)
     val v = vehicle ?: return
-    val items by dao.itemsFlow(v.id).collectAsState(initial = emptyList())
-    val driven by dao.totalDistanceFlow(v.id).collectAsState(initial = 0.0)
+    val items by remember(dao, v.id) { dao.itemsFlow(v.id) }.collectAsState(initial = emptyList())
+    val driven by remember(dao, v.id) { dao.totalDistanceFlow(v.id) }.collectAsState(initial = 0.0)
     val odo = v.odometerStartKm + driven / 1000.0
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf<MaintenanceItem?>(null) }
@@ -935,5 +1039,301 @@ private fun EmptyState(icon: ImageVector, title: String, body: String) {
         Text(title, color = NH.Text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(6.dp))
         Text(body, color = NH.Muted, fontSize = 14.sp, lineHeight = 20.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+// ---------- Settings ----------
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(text.uppercase(), color = NH.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp,
+        modifier = Modifier.padding(start = 24.dp, top = 18.dp, bottom = 8.dp))
+}
+
+@Composable
+private fun SettingRow(
+    icon: ImageVector, title: String, subtitle: String?, tint: Color = NH.Lime, enabled: Boolean = true,
+    onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        Modifier.fillMaxWidth().let { if (onClick != null && enabled) it.clickable(onClick = onClick) else it }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconTile(icon, if (enabled) tint else NH.Muted, 44)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = if (enabled) NH.Text else NH.Muted, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            if (subtitle != null) Text(subtitle, color = NH.Muted, fontSize = 13.sp, lineHeight = 17.sp)
+        }
+        if (trailing != null) { Spacer(Modifier.width(8.dp)); trailing() }
+        else if (onClick != null) Icon(Icons.Rounded.ChevronRight, null, tint = NH.Muted)
+    }
+}
+
+@Composable
+private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.padding(horizontal = 20.dp).fillMaxWidth()
+            .background(NH.Tile, RoundedCornerShape(16.dp)).border(1.dp, NH.Border, RoundedCornerShape(16.dp))
+            .padding(vertical = 4.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun NhSwitch(checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Switch(
+        checked = checked, onCheckedChange = onChange, enabled = enabled,
+        colors = SwitchDefaults.colors(
+            checkedThumbColor = NH.Bg, checkedTrackColor = NH.Lime,
+            uncheckedThumbColor = NH.Muted, uncheckedTrackColor = NH.Track, uncheckedBorderColor = NH.Border,
+        ),
+    )
+}
+
+@SuppressLint("MissingPermission")
+@Composable
+private fun SettingsScreen(dao: DriveDao) {
+    val ctx = LocalContext.current
+    val db = remember { DriveDatabase.get(ctx) }
+    val scope = rememberCoroutineScope()
+    val vehicle by remember(dao) { dao.vehicleFlow() }.collectAsState(initial = null)
+    val vehicleId = vehicle?.id ?: -1L
+    val driven by remember(dao, vehicleId) { dao.totalDistanceFlow(vehicleId) }.collectAsState(initial = 0.0)
+    var autoLink by remember { mutableStateOf(DrivePrefs.autoWithLink(ctx)) }
+    var voice by remember { mutableStateOf(DrivePrefs.voice(ctx)) }
+    var btName by remember { mutableStateOf(DrivePrefs.carBtName(ctx)) }
+    var btStop by remember { mutableStateOf(DrivePrefs.stopOnBtDisconnect(ctx)) }
+    var pickBt by remember { mutableStateOf(false) }
+    var editVehicle by remember { mutableStateOf(false) }
+    var confirmRestore by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf<String?>(null) }
+
+    fun toast(msg: String) = android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
+
+    val saveBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = "Guardando respaldo…"
+        scope.launch {
+            val msg = runCatching {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    ctx.contentResolver.openOutputStream(uri)!!.use { Backup.export(db, it) }
+                }
+            }.fold({ "Respaldo guardado: ${it.trips} viajes, ${it.fills} tanqueadas." }, { "No se pudo guardar: ${it.message}" })
+            busy = null; toast(msg)
+        }
+    }
+    val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        busy = "Restaurando…"
+        scope.launch {
+            val msg = runCatching {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    ctx.contentResolver.openInputStream(uri)!!.use { Backup.import(db, it) }
+                }
+            }.fold({ "Restaurado: ${it.trips} viajes, ${it.fills} tanqueadas, ${it.items} servicios." }, {
+                if (it is Backup.BadFile) it.message ?: "Archivo no válido." else "No se pudo restaurar: ${it.message}"
+            })
+            busy = null; toast(msg)
+        }
+    }
+    val saveCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val msg = runCatching {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    ctx.contentResolver.openOutputStream(uri)!!.use { TripCsv.export(dao, it) }
+                }
+            }.fold({ "$it viajes exportados. Ábrelo con Excel o Google Sheets." }, { "No se pudo exportar: ${it.message}" })
+            toast(msg)
+        }
+    }
+    val btPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) pickBt = true else toast("Sin el permiso de Bluetooth no puedo ver tu carro.")
+    }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+        item { Header("Ajustes") }
+
+        item { SectionTitle("Vehículo") }
+        item {
+            SettingsGroup {
+                val v = vehicle
+                SettingRow(
+                    Icons.Rounded.DirectionsCar, v?.name ?: "—",
+                    v?.let { "${it.make} ${it.model} ${it.year} · ${it.engine} · ${it.transmission}" },
+                    onClick = { editVehicle = true },
+                )
+                HorizontalDivider(color = NH.Border, modifier = Modifier.padding(start = 74.dp))
+                SettingRow(
+                    Icons.Rounded.Speed, "Odómetro",
+                    v?.let { "${miles(it.odometerStartKm + driven / 1000)} km · tanque ${it.tankLiters?.let { t -> "${t.toInt()} L" } ?: "—"}" },
+                    onClick = { editVehicle = true },
+                )
+            }
+        }
+
+        item { SectionTitle("Viaje automático") }
+        item {
+            SettingsGroup {
+                SettingRow(
+                    Icons.Rounded.Link, "Con Nighthawk Link",
+                    "Empieza al conectar la pantalla del carro y termina al desconectar.",
+                    onClick = { autoLink = !autoLink; DrivePrefs.setAutoWithLink(ctx, autoLink) },
+                ) { NhSwitch(autoLink) { autoLink = it; DrivePrefs.setAutoWithLink(ctx, it) } }
+                HorizontalDivider(color = NH.Border, modifier = Modifier.padding(start = 74.dp))
+                SettingRow(
+                    Icons.Rounded.Bluetooth, "Bluetooth del carro",
+                    btName?.let { "$it · al conectarse te aviso para iniciar con un toque" } ?: "Elige el Bluetooth del carro para que te avise al encenderlo.",
+                    onClick = {
+                        if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.BLUETOOTH_CONNECT) == android.content.pm.PackageManager.PERMISSION_GRANTED) pickBt = true
+                        else btPermission.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                    },
+                )
+                HorizontalDivider(color = NH.Border, modifier = Modifier.padding(start = 74.dp))
+                SettingRow(
+                    Icons.Rounded.PowerSettingsNew, "Terminar al apagar el carro",
+                    "Cuando el Bluetooth del carro se desconecta, el viaje se cierra solo.",
+                    enabled = btName != null,
+                    onClick = { btStop = !btStop; DrivePrefs.setStopOnBtDisconnect(ctx, btStop) },
+                ) { NhSwitch(btStop, enabled = btName != null) { btStop = it; DrivePrefs.setStopOnBtDisconnect(ctx, it) } }
+            }
+        }
+
+        item { SectionTitle("Alertas") }
+        item {
+            SettingsGroup {
+                SettingRow(
+                    Icons.Rounded.RecordVoiceOver, "Consejos por voz",
+                    "Frenadas, arrancadas y ralentí. Máximo uno cada 90 segundos.",
+                    onClick = { voice = !voice; DrivePrefs.setVoice(ctx, voice) },
+                ) { NhSwitch(voice) { voice = it; DrivePrefs.setVoice(ctx, it) } }
+            }
+        }
+
+        item { SectionTitle("Tus datos") }
+        item {
+            SettingsGroup {
+                SettingRow(
+                    Icons.Rounded.Backup, "Guardar respaldo",
+                    "Un archivo con todo: viajes, tanqueadas y mantenimiento. Guárdalo en Drive antes de cambiar de teléfono.",
+                    onClick = { saveBackup.launch(Backup.fileName("nighthawk-drive", "json")) },
+                )
+                HorizontalDivider(color = NH.Border, modifier = Modifier.padding(start = 74.dp))
+                SettingRow(
+                    Icons.Rounded.SettingsBackupRestore, "Restaurar respaldo",
+                    "Reemplaza lo que hay en este teléfono por el archivo.", tint = NH.Amber,
+                    onClick = { confirmRestore = true },
+                )
+                HorizontalDivider(color = NH.Border, modifier = Modifier.padding(start = 74.dp))
+                SettingRow(
+                    Icons.Rounded.TableChart, "Exportar viajes a Excel",
+                    "Un CSV con fecha, km, tiempo, velocidades, puntaje y eventos.", tint = NH.Steel,
+                    onClick = { saveCsv.launch(Backup.fileName("nighthawk-viajes", "csv")) },
+                )
+            }
+        }
+
+        item {
+            Column(Modifier.fillMaxWidth().padding(top = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("NIGHTHAWK DRIVE", color = NH.Lime, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
+                Text("Edición CSilvestre · todo se guarda en tu teléfono", color = NH.Muted, fontSize = 12.sp)
+            }
+        }
+    }
+
+    busy?.let {
+        Dialog(onDismissRequest = {}) {
+            Row(Modifier.background(NH.Tile, RoundedCornerShape(16.dp)).padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(color = NH.Lime, modifier = Modifier.size(28.dp))
+                Spacer(Modifier.width(16.dp))
+                Text(it, color = NH.Text)
+            }
+        }
+    }
+
+    if (confirmRestore) AlertDialog(
+        onDismissRequest = { confirmRestore = false }, containerColor = NH.Tile,
+        icon = { IconTile(Icons.Rounded.SettingsBackupRestore, NH.Amber, 52) },
+        title = { Text("¿Restaurar respaldo?") },
+        text = { Text("Se borran los viajes, tanqueadas y servicios de este teléfono y se reemplazan por los del archivo. No se puede deshacer.", color = NH.Muted) },
+        confirmButton = {
+            TextButton(onClick = { confirmRestore = false; openBackup.launch(arrayOf("application/json", "application/octet-stream", "*/*")) }) {
+                Text("Elegir archivo", color = NH.Amber)
+            }
+        },
+        dismissButton = { TextButton(onClick = { confirmRestore = false }) { Text("Cancelar") } },
+    )
+
+    if (pickBt) {
+        val devices = remember {
+            runCatching {
+                ctx.getSystemService(android.bluetooth.BluetoothManager::class.java).adapter?.bondedDevices
+                    ?.map { (it.name ?: it.address) to it.address }?.sortedBy { it.first.lowercase() }
+            }.getOrNull() ?: emptyList()
+        }
+        AlertDialog(
+            onDismissRequest = { pickBt = false }, containerColor = NH.Tile,
+            icon = { IconTile(Icons.Rounded.Bluetooth, NH.Lime, 52) },
+            title = { Text("Bluetooth del carro") },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    if (devices.isEmpty()) Text("No hay equipos emparejados. Empareja el teléfono con el carro primero.", color = NH.Muted)
+                    devices.forEach { (name, address) ->
+                        val selected = DrivePrefs.carBtAddress(ctx) == address
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                DrivePrefs.setCarBt(ctx, address, name); btName = name; pickBt = false
+                            }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected, null, colors = RadioButtonDefaults.colors(selectedColor = NH.Lime))
+                            Spacer(Modifier.width(8.dp))
+                            Text(name, color = NH.Text)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { DrivePrefs.setCarBt(ctx, null, null); btName = null; pickBt = false }) { Text("Ninguno") }
+            },
+            dismissButton = { TextButton(onClick = { pickBt = false }) { Text("Cancelar") } },
+        )
+    }
+
+    if (editVehicle) vehicle?.let { v ->
+        var name by remember { mutableStateOf(v.name) }
+        var tank by remember { mutableStateOf(v.tankLiters?.toInt()?.toString() ?: "") }
+        var odo by remember { mutableStateOf((v.odometerStartKm + driven / 1000).toLong().toString()) }
+        AlertDialog(
+            onDismissRequest = { editVehicle = false }, containerColor = NH.Tile,
+            icon = { IconTile(Icons.Rounded.DirectionsCar, NH.Lime, 52) },
+            title = { Text("Tu vehículo") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(name, { name = it }, label = { Text("Nombre") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    NumberField("Odómetro actual (km)", odo) { odo = it }
+                    NumberField("Tanque (litros)", tank) { tank = it }
+                    Text("${v.make} ${v.model} ${v.year} · ${v.engine} · ${v.fuelType}", color = NH.Muted, fontSize = 12.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val k = odo.replace(",", "").toDoubleOrNull()
+                    scope.launch {
+                        dao.updateVehicle(
+                            v.copy(
+                                name = name.trim().ifEmpty { v.name },
+                                tankLiters = tank.replace(",", ".").toDoubleOrNull() ?: v.tankLiters,
+                                odometerStartKm = k?.let { it - driven / 1000 } ?: v.odometerStartKm,
+                            ),
+                        )
+                    }
+                    editVehicle = false
+                }) { Text("Guardar") }
+            },
+            dismissButton = { TextButton(onClick = { editVehicle = false }) { Text("Cancelar") } },
+        )
     }
 }

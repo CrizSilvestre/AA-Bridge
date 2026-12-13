@@ -24,7 +24,7 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = 7
-        versionName = "1.3.0-turbo"
+        versionName = "1.4.0-nighthawk"
         buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")
     }
 
@@ -58,6 +58,12 @@ android {
     }
 
     buildTypes {
+        // The APK you install is the debug build. Shrinking drops the unused parts of the libraries
+        // (mostly the big Material icons pack): ~60 MB down to a fraction. Our own code is kept whole.
+        debug {
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro")
+        }
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")
