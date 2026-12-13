@@ -59,6 +59,10 @@ class CarVideoEncoder(
                         buf.get(bytes)
                         val isConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
                         val isKey = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+                        // Surface input stamps frames on the System.nanoTime clock, so this is time spent encoding.
+                        if (!isConfig && info.presentationTimeUs > 0) {
+                            dev.caraalink.diagnostics.PerfStats.recordEncodeLatency(System.nanoTime() / 1000 - info.presentationTimeUs)
+                        }
                         onFrame(bytes, isConfig, isKey)
                     }
                     codec.releaseOutputBuffer(index, false)

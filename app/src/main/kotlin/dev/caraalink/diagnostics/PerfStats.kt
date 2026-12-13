@@ -40,7 +40,27 @@ private class FrameRateCounter {
     }
 }
 
+/** Smoothed milliseconds, so the HUD number is readable instead of flickering per frame. */
+private class LatencyMeter {
+    @Volatile var ms = -1f
+    fun recordUs(us: Long) {
+        if (us < 0 || us > 2_000_000) return
+        val v = us / 1000f
+        ms = if (ms < 0) v else ms * 0.9f + v * 0.1f
+    }
+}
+
 object PerfStats {
+    private val encode = LatencyMeter()
+    private val decode = LatencyMeter()
+    private val link = LatencyMeter()
+    val mirrorFps get() = mirror.fps
+    val encodeMs get() = encode.ms
+    val linkMs get() = link.ms
+    fun recordEncodeLatency(us: Long) = encode.recordUs(us)
+    fun recordDecodeLatency(us: Long) = decode.recordUs(us)
+    fun recordLinkBacklog(ms: Long) = link.recordUs(ms * 1000)
+
     private val mirror = FrameRateCounter()
     private val aa = FrameRateCounter()
     @Volatile var mirrorFramesDropped = 0L
@@ -55,6 +75,12 @@ object PerfStats {
         val parts = mutableListOf<String>()
         if (mirror.fps > 0) parts += "Mirror ${mirror.fps.toInt()}fps/${mirror.kbps.toInt()}kbps"
         if (aa.fps > 0) parts += "AA ${aa.fps.toInt()}fps/${aa.kbps.toInt()}kbps"
+        val lat = listOfNotNull(
+            decode.ms.takeIf { it >= 0 }?.let { "dec ${it.toInt()}" },
+            encode.ms.takeIf { it >= 0 }?.let { "enc ${it.toInt()}" },
+            link.ms.takeIf { it >= 0 }?.let { "link ${it.toInt()}" },
+        )
+        if (lat.isNotEmpty()) parts += "lag ms: " + lat.joinToString(" ")
         if (mirrorFramesDropped > 0) parts += "dropped $mirrorFramesDropped"
         if (aaReconnects > 0) parts += "AA reconnects $aaReconnects"
         if (aaDecoderMisses > 0) parts += "AA decoder misses $aaDecoderMisses"

@@ -27,7 +27,7 @@ class SettingsActivity : AppCompatActivity() {
         private val videoSettingKeys = setOf(
             "car_orientation", "video_resolution_mode", "video_resolution_custom_width",
             "video_resolution_custom_height", "video_frame_rate", "video_dpi_auto", "video_dpi_manual",
-            "aa_auto_crop", "video_downscale_720p",
+            "aa_auto_crop", "video_downscale_720p", "turbo_mode",
         )
         private val prefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key in videoSettingKeys) {
@@ -54,6 +54,19 @@ class SettingsActivity : AppCompatActivity() {
             setPreferencesFromResource(dev.caraalink.R.xml.root_preferences, rootKey)
             updateDpiSummary()
 
+            findPreference<Preference>("turbo_calibrate")?.let { pref ->
+                dev.caraalink.settings.AppSettings.turboCalibrationResult(requireContext())?.let { pref.summary = it }
+                pref.setOnPreferenceClickListener {
+                    val run = dev.caraalink.turbo.TurboCalibration.runner
+                    if (run == null) {
+                        Toast.makeText(requireContext(), "Connect to the car and wait for Android Auto on its screen first", Toast.LENGTH_LONG).show()
+                    } else {
+                        pref.summary = "Starting… don't touch the car screen (about 1–2 min)"
+                        run { text -> activity?.runOnUiThread { pref.summary = text } }
+                    }
+                    true
+                }
+            }
             findPreference<Preference>("developer_tools")?.setOnPreferenceClickListener {
                 startActivity(Intent(requireContext(), dev.caraalink.diagnostics.DeveloperToolsActivity::class.java))
                 true

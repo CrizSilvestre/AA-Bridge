@@ -26,6 +26,8 @@ class AaVideoDecoder(private val width: Int, private val height: Int) {
     private var codec: MediaCodec? = null
     private var thread: HandlerThread? = null
     private var freeInputs = LinkedBlockingQueue<Int>()
+    /** AA timestamp -> when we queued it, to time decode-to-display. Small and bounded. */
+    private val queuedAt = java.util.concurrent.ConcurrentHashMap<Long, Long>()
 
     @Synchronized
     fun start(surface: Surface) {
@@ -47,6 +49,9 @@ class AaVideoDecoder(private val width: Int, private val height: Int) {
             }
 
             override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
+                queuedAt.remove(info.presentationTimeUs)?.let {
+                    dev.caraalink.diagnostics.PerfStats.recordDecodeLatency((System.nanoTime() - it) / 1000)
+                }
                 runCatching { codec.releaseOutputBuffer(index, true) }
             }
 
@@ -75,6 +80,8 @@ class AaVideoDecoder(private val width: Int, private val height: Int) {
             val buffer = c.getInputBuffer(index) ?: return
             buffer.clear()
             buffer.put(nal)
+            if (queuedAt.size > 64) queuedAt.clear()
+            queuedAt[timestampUs] = System.nanoTime()
             c.queueInputBuffer(index, 0, nal.size, timestampUs, 0)
         } catch (e: Exception) {
             Log.w(TAG, "feed failed", e)

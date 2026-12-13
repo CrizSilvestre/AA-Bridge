@@ -2,6 +2,15 @@
 <androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
 
     <PreferenceCategory android:title="Video">
+        <SwitchPreferenceCompat
+            android:key="turbo_mode"
+            android:title="Turbo mode"
+            android:summary="Android Auto at 60 fps (still 720p), the car encoder up to 60 fps when the car pushes frames, and a shorter frame backlog. Turn it off if it gets worse or freezes."
+            android:defaultValue="false" />
+        <Preference
+            android:key="turbo_calibrate"
+            android:title="Auto-calibrate Turbo"
+            android:summary="With the car connected: tries several bitrate and fps pairs, measures the lag of each and keeps the best (about 1–2 min). Run it while the map is moving." />
         <ListPreference
             android:key="car_orientation"
             android:title="Car screen shape"
