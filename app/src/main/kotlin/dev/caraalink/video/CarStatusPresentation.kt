@@ -27,6 +27,8 @@ class CarStatusPresentation(
     display: Display,
     private val screen: CarScreen,
     private val onOpenAa: () -> Unit,
+    /** Opens Nighthawk Drive on the car screen; null hides the button. */
+    private val onOpenDrive: (() -> Unit)? = null,
     /** Which payment the support page shows; Developer tools overrides it to capture both. */
     private val egypt: Boolean = dev.caraalink.support.SupportAsk.inEgypt(context),
 ) : Presentation(context, display) {
@@ -68,6 +70,7 @@ class CarStatusPresentation(
             CarScreen.CLOSED -> column.addView(openButton(), spaced())
             CarScreen.SUPPORT -> Unit
         }
+        if (onOpenDrive != null && screen != CarScreen.STARTING) column.addView(driveButton(onOpenDrive), spaced(top = dp(20)))
         setContentView(FrameLayout(context).apply {
             setBackgroundColor(BACKGROUND)
             addView(column, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -178,6 +181,20 @@ class CarStatusPresentation(
         background = GradientDrawable().apply { setColor(BRAND); cornerRadius = dp(40).toFloat() }
         isClickable = true
         setOnClickListener { onOpenAa() }
+    }
+
+    private fun driveButton(open: () -> Unit) = TextView(context).apply {
+        text = "Nighthawk Drive"
+        textSize = 20f
+        setTextColor(Color.parseColor("#C6F432"))
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(dp(36), dp(14), dp(36), dp(14))
+        background = GradientDrawable().apply {
+            setColor(Color.parseColor("#141619")); cornerRadius = dp(40).toFloat()
+            setStroke(dp(2), Color.parseColor("#C6F432"))
+        }
+        isClickable = true
+        setOnClickListener { open() }
     }
 
     private fun spaced(width: Int = ViewGroup.LayoutParams.WRAP_CONTENT, height: Int = ViewGroup.LayoutParams.WRAP_CONTENT, top: Int = dp(16)) =

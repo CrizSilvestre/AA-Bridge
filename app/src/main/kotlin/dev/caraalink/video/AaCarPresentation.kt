@@ -44,6 +44,8 @@ class AaCarPresentation(
     private val heightMargin: Int = 0,
     private val onSurface: (Surface?) -> Unit,
     private val onTouch: (pointers: List<Triple<Int, Int, Int>>, actionIndex: Int, action: Int) -> Unit,
+    /** Switches the car screen to Nighthawk Drive; null hides the button. */
+    private val onDrive: (() -> Unit)? = null,
 ) : Presentation(context, display) {
 
     private var surface: Surface? = null
@@ -166,8 +168,51 @@ class AaCarPresentation(
         }
         root.addView(area, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(starting, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        onDrive?.let { addDriveButton(root, area, texture, it) }
         dev.caraalink.diagnostics.PerfStats.attachHud(context, root)
         setContentView(root)
+    }
+
+    /**
+     * A small DRIVE button. With FIT the 16:9 picture leaves black bars on the 1920x720 panel, so it
+     * sits in the left bar and covers nothing; with FILL there is no bar, so it goes small and
+     * see-through in the top-right corner, the emptiest part of Android Auto's layout.
+     */
+    private fun addDriveButton(root: FrameLayout, area: FrameLayout, texture: TextureView, open: () -> Unit) {
+        val btn = TextView(context).apply {
+            text = "DRIVE"
+            textSize = 16f
+            letterSpacing = 0.12f
+            setTextColor(Color.parseColor("#C6F432"))
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.parseColor("#CC141619")); cornerRadius = dp(28).toFloat()
+                setStroke(dp(2), Color.parseColor("#C6F432"))
+            }
+            isClickable = true
+            setOnClickListener { open() }
+        }
+        val lp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        root.addView(btn, lp)
+        // The texture is resized after the area's own layout, so place the button once the texture has its real size.
+        texture.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val areaW = area.width
+            if (areaW <= 0 || v.width <= 0) return@addOnLayoutChangeListener
+            val bar = (areaW - minOf(v.width, areaW)) / 2
+            val newLp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            if (bar >= dp(110)) {
+                newLp.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                newLp.marginStart = ((bar - dp(100)) / 2).coerceAtLeast(dp(6))
+                btn.alpha = 1f
+            } else {
+                newLp.gravity = Gravity.TOP or Gravity.END
+                newLp.topMargin = dp(10); newLp.marginEnd = dp(10)
+                btn.alpha = 0.75f
+            }
+            btn.post { btn.layoutParams = newLp }
+        }
     }
 
     private fun dp(v: Int) = TypedValue.applyDimension(

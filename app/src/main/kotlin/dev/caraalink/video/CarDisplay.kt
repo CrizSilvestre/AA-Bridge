@@ -22,7 +22,7 @@ class CarDisplay(
     private val context: Context,
     private val onOpenAa: () -> Unit,
 ) {
-    enum class Mode { STATUS, AA }
+    enum class Mode { STATUS, AA, DRIVE }
 
     private val main = Handler(Looper.getMainLooper())
     private val logger = DiagnosticLogger(context, "car-display")
@@ -52,7 +52,26 @@ class CarDisplay(
 
     fun showStatus(screen: CarScreen) = main.post {
         this.screen = screen
+        if (mode == Mode.DRIVE) {
+            // The driver is looking at DRIVE: note that Android Auto is gone, but don't yank the dashboard away.
+            aaVideoSize = null
+            return@post
+        }
         mode = Mode.STATUS
+        showCurrent()
+    }
+
+    /** Nighthawk Drive on the car screen. Android Auto, if running, keeps going underneath. */
+    fun showDrive() = main.post {
+        if (mode == Mode.DRIVE) return@post
+        mode = Mode.DRIVE
+        showCurrent()
+    }
+
+    /** Back from DRIVE to Android Auto, or to the status screen if Android Auto isn't running. */
+    fun leaveDrive() = main.post {
+        if (mode != Mode.DRIVE) return@post
+        mode = if (aaVideoSize != null) Mode.AA else Mode.STATUS
         showCurrent()
     }
 
@@ -75,6 +94,8 @@ class CarDisplay(
         aaMargin = widthMargin to heightMargin
         aaOnSurface = onSurface
         aaOnTouch = onTouch
+        // A (re)started session while DRIVE is up waits until the driver goes back to it.
+        if (mode == Mode.DRIVE) return@post
         mode = Mode.AA
         showCurrent()
     }
@@ -90,9 +111,10 @@ class CarDisplay(
         presentation = try {
             when {
                 mode == Mode.AA && aaVideoSize != null -> aaPresentation(display)
+                mode == Mode.DRIVE -> dev.csilvestre.drive.car.DriveCarPresentation(context, display, onAndroidAuto = { leaveDrive() })
                 else -> {
                     mode = Mode.STATUS
-                    CarStatusPresentation(context, display, screen, onOpenAa)
+                    CarStatusPresentation(context, display, screen, onOpenAa, onOpenDrive = { showDrive() })
                 }
             }.also { it.show() }
         } catch (e: WindowManager.InvalidDisplayException) {
@@ -108,6 +130,7 @@ class CarDisplay(
             context, display, w, h, wm, hm,
             onSurface = { s -> aaOnSurface?.invoke(s) },
             onTouch = { pointers, actionIndex, action -> aaOnTouch?.invoke(pointers, actionIndex, action) },
+            onDrive = { showDrive() },
         )
     }
 

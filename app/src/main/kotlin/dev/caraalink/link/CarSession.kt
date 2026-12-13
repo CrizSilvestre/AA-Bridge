@@ -383,7 +383,8 @@ class CarSession(
                     myProbe?.attachVideoSink { ts, nal -> aaDecoder?.feed(ts, nal) }
                 } else {
                     // End the session for real when leaving AA, not on a restart's teardown.
-                    if (display.mode != dev.caraalink.video.CarDisplay.Mode.AA &&
+                    // DRIVE only covers Android Auto: keep the session (navigation voice, music) running.
+                    if (display.mode == dev.caraalink.video.CarDisplay.Mode.STATUS &&
                         dev.caraalink.aa.AaSessionProbe.active === myProbe
                     ) {
                         myProbe?.stop()
