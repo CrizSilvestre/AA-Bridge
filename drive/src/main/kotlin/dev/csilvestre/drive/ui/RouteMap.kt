@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -31,7 +32,20 @@ import dev.csilvestre.drive.data.DriveDao
 import dev.csilvestre.drive.data.Event
 import dev.csilvestre.drive.data.RoutePoint
 import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.tileprovider.MapTileProviderBasic
+import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
+import org.osmdroid.util.MapTileIndex
+import org.osmdroid.views.overlay.TilesOverlay
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
@@ -44,25 +58,30 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * OpenStreetMap's own tiles need no key (CARTO's dark ones now do). They are light, so we turn
- * them dark on the phone: invert, take out most of the colour, dim with a cool tint. Streets end
- * up light grey on near-black, and the lime route stands out the same way.
+ * Esri's dark grey canvas: a map drawn dark on purpose (CARTO's now needs a key, and a light map
+ * turned dark by inverting looked muddy). Base and street names come as two layers, z/y/x order.
  */
-private fun nighthawkTiles(): android.graphics.ColorMatrixColorFilter {
-    val m = android.graphics.ColorMatrix(floatArrayOf(
-        -1f, 0f, 0f, 0f, 255f,
-        0f, -1f, 0f, 0f, 255f,
-        0f, 0f, -1f, 0f, 255f,
-        0f, 0f, 0f, 1f, 0f,
-    ))
-    m.postConcat(android.graphics.ColorMatrix().apply { setSaturation(0.18f) })
-    m.postConcat(android.graphics.ColorMatrix(floatArrayOf(
-        0.78f, 0f, 0f, 0f, -18f,
-        0f, 0.80f, 0f, 0f, -16f,
-        0f, 0f, 0.86f, 0f, -10f,
+private class EsriCanvas(name: String, layer: String, ext: String) : OnlineTileSourceBase(
+    name, 1, 16, 256, ext,
+    arrayOf("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/$layer/MapServer/tile/"),
+    "© Esri · OpenStreetMap",
+) {
+    override fun getTileURLString(index: Long): String =
+        baseUrl + MapTileIndex.getZoom(index) + "/" + MapTileIndex.getY(index) + "/" + MapTileIndex.getX(index)
+}
+private val DARK_BASE = EsriCanvas("NighthawkDarkBase", "World_Dark_Gray_Base", "")
+private val DARK_LABELS = EsriCanvas("NighthawkDarkLabels", "World_Dark_Gray_Reference", "")
+
+/** Pulls Esri's grey down to the theme's near-black, so the map sits in the card like the rest. */
+private fun themedDark(bg: Color): android.graphics.ColorMatrixColorFilter {
+    val k = 0.62f
+    val r = bg.red * 255 * 0.9f; val g = bg.green * 255 * 0.9f; val b = bg.blue * 255 * 0.9f
+    return android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix(floatArrayOf(
+        k, 0f, 0f, 0f, r - 8f,
+        0f, k, 0f, 0f, g - 8f,
+        0f, 0f, k, 0f, b - 8f,
         0f, 0f, 0f, 1f, 0f,
     )))
-    return android.graphics.ColorMatrixColorFilter(m)
 }
 
 /** Steel crawling in town, lime at normal speed, amber from 110 km/h: the same as the legend. */
@@ -87,6 +106,25 @@ private fun dot(fill: Color, sizePx: Int, ring: Color = NH.Bg) = GradientDrawabl
 }
 
 /**
+ * An event on the map: a coloured disc with the event's own icon (the same as in the list), a
+ * dark ring so it reads over the route, and a soft halo. Big enough to see and to tap.
+ */
+private fun badge(ctx: android.content.Context, icon: Painter, color: Color, density: Float, dp: Int = 30): android.graphics.drawable.BitmapDrawable {
+    val px = (dp * density).toInt()
+    val bmp = ImageBitmap(px, px)
+    CanvasDrawScope().draw(Density(density), LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(bmp), Size(px.toFloat(), px.toFloat())) {
+        val r = size.minDimension / 2
+        drawCircle(color.copy(alpha = 0.22f), r)
+        drawCircle(NH.Bg, r * 0.80f)
+        drawCircle(color, r * 0.68f)
+        inset(r * 0.52f) { with(icon) { draw(size, colorFilter = ColorFilter.tint(Color(0xFF15110A))) } }
+    }
+    return android.graphics.drawable.BitmapDrawable(ctx.resources, bmp.asAndroidBitmap())
+}
+
+private val EVENT_TYPES = listOf("HARSH_BRAKE", "HARSH_ACCEL", "HARSH_CORNER", "OVERSPEED", "LONG_IDLE")
+
+/**
  * Routes on a dark street map. Offline the tiles simply don't load and the routes are drawn over
  * a dark grid, so it still works without signal.
  */
@@ -101,6 +139,7 @@ internal fun RouteMap(
     val ctx = LocalContext.current
     val density = LocalDensity.current.density
     val corner = if (interactive) 0f else 12f * density
+    val icons = EVENT_TYPES.associateWith { rememberVectorPainter(eventIcon(it)) }
     Box(modifier) {
         AndroidView(
             modifier = Modifier.matchParentSize(),
@@ -111,8 +150,12 @@ internal fun RouteMap(
                     osmdroidTileCache = File(ctx.cacheDir, "osmdroid/tiles")
                 }
                 val mapView = MapView(ctx).apply {
-                    setTileSource(TileSourceFactory.MAPNIK)
-                    overlayManager.tilesOverlay.setColorFilter(nighthawkTiles())
+                    setTileSource(DARK_BASE)
+                    // Street names on top, as their own layer (kept out of the colour filter so they stay crisp).
+                    overlayManager.add(0, TilesOverlay(MapTileProviderBasic(ctx, DARK_LABELS), ctx).apply {
+                        loadingBackgroundColor = android.graphics.Color.TRANSPARENT
+                        loadingLineColor = android.graphics.Color.TRANSPARENT
+                    })
                     setMultiTouchControls(interactive)
                     zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
                     isTilesScaledToDpi = true
@@ -139,7 +182,11 @@ internal fun RouteMap(
             },
             update = { box ->
                 val map = box.getChildAt(0) as MapView
-                map.overlays.clear()
+                map.overlayManager.tilesOverlay.setColorFilter(themedDark(NH.Bg))
+                map.overlayManager.tilesOverlay.loadingBackgroundColor = NH.Bg.toArgb()
+                map.overlayManager.tilesOverlay.loadingLineColor = NH.Track.toArgb()
+                // Keep the street-name layer, rebuild everything we draw.
+                map.overlays.removeAll { it !is TilesOverlay }
                 val all = mutableListOf<GeoPoint>()
                 val routeWidth = (if (routes.size > 1) 2.5f else 3.5f) * density
                 routes.forEach { pts ->
@@ -188,7 +235,8 @@ internal fun RouteMap(
                 events.filter { it.lat != null && it.lon != null }.forEach { e ->
                     map.overlays += Marker(map).apply {
                         position = GeoPoint(e.lat!!, e.lon!!)
-                        icon = dot(if (e.severity == "INFO") NH.Steel else NH.Amber, (14 * density).toInt())
+                        val c = if (e.severity == "INFO") NH.Steel else NH.Amber
+                        icon = badge(ctx, icons[e.type] ?: icons.getValue("HARSH_BRAKE"), c, density, if (interactive) 34 else 28)
                         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                         infoWindow = null
                         setOnMarkerClickListener { _, _ -> onEvent(e); true }
@@ -211,7 +259,7 @@ internal fun RouteMap(
         )
         // The tile licence asks for this credit wherever the map shows.
         Text(
-            "© OpenStreetMap", color = NH.Muted, fontSize = 9.sp,
+            "© Esri · OpenStreetMap", color = NH.Muted, fontSize = 9.sp,
             modifier = Modifier.align(Alignment.BottomEnd).background(NH.Bg.copy(alpha = 0.7f), RoundedCornerShape(topStart = 6.dp))
                 .padding(horizontal = 6.dp, vertical = 2.dp),
         )
@@ -225,7 +273,12 @@ internal fun MapLegend(modifier: Modifier = Modifier, single: Boolean) {
             Box(Modifier.size(8.dp).background(c, CircleShape)); Text(" $label   ", color = NH.Muted, fontSize = 11.sp)
         }
         item(NH.Steel, "< 30 km/h"); item(NH.Lime, "normal"); item(NH.Amber, "≥ 110")
-        if (single) item(NH.Amber.copy(alpha = 0.7f), "evento")
+        if (single) {
+            Box(Modifier.size(14.dp).background(NH.Amber, CircleShape), contentAlignment = Alignment.Center) {
+                Icon(androidx.compose.material.icons.Icons.Rounded.Warning, null, tint = Color(0xFF15110A), modifier = Modifier.size(9.dp))
+            }
+            Text(" evento", color = NH.Muted, fontSize = 11.sp)
+        }
     }
 }
 

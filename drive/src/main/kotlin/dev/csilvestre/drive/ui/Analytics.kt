@@ -1,7 +1,10 @@
 package dev.csilvestre.drive.ui
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -177,15 +180,18 @@ internal fun TripsDashboard(
 
 @Composable
 internal fun Pill(label: String, selected: Boolean, icon: ImageVector? = null, onClick: () -> Unit) {
+    val bg by animateColorAsState(if (selected) NH.Lime else NH.Tile, tween(220), label = "pill")
+    val edge by animateColorAsState(if (selected) NH.Lime else NH.Border, tween(220), label = "pillEdge")
+    val fg by animateColorAsState(if (selected) NH.Bg else NH.Text, tween(220), label = "pillText")
     Row(
         Modifier.clip(RoundedCornerShape(50))
-            .background(if (selected) NH.Lime else NH.Tile)
-            .border(1.dp, if (selected) NH.Lime else NH.Border, RoundedCornerShape(50))
+            .background(bg)
+            .border(1.dp, edge, RoundedCornerShape(50))
             .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) { Icon(icon, null, tint = if (selected) NH.Bg else NH.Muted, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)) }
-        Text(label, color = if (selected) NH.Bg else NH.Text, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+        if (icon != null) { Icon(icon, null, tint = fg, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)) }
+        Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -193,16 +199,22 @@ internal fun Pill(label: String, selected: Boolean, icon: ImageVector? = null, o
 private fun PeriodPicker(state: StatsState, label: String, canGoBack: Boolean) {
     Column(Modifier.padding(horizontal = 10.dp)) {
         // Segmented control.
-        Row(
+        // Segmented control with a sliding highlight.
+        BoxWithConstraints(
             Modifier.fillMaxWidth().background(NH.Tile, RoundedCornerShape(14.dp)).border(1.dp, NH.Border, RoundedCornerShape(14.dp)).padding(4.dp),
         ) {
-            Span.entries.forEach { s ->
-                val on = state.span == s
-                Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (on) NH.Lime else Color.Transparent)
-                        .clickable { state.show(s) }.padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center,
-                ) { Text(s.label, color = if (on) NH.Bg else NH.Muted, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, fontSize = 14.sp) }
+            val w = maxWidth / Span.entries.size
+            val x by animateDpAsState(w * state.span.ordinal, spring(dampingRatio = 0.82f, stiffness = 500f), label = "seg")
+            Box(Modifier.offset(x = x).width(w).height(40.dp).background(NH.Lime, RoundedCornerShape(10.dp)))
+            Row {
+                Span.entries.forEach { s ->
+                    val on = state.span == s
+                    val fg by animateColorAsState(if (on) NH.Bg else NH.Muted, tween(220), label = "segText")
+                    Box(
+                        Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(10.dp)).clickable { state.show(s) },
+                        contentAlignment = Alignment.Center,
+                    ) { Text(s.label, color = fg, fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
+                }
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -263,9 +275,11 @@ private fun ChartCard(state: StatsState, buckets: List<Bucket>, sel: Int?) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
             Metric.entries.forEach { m ->
                 val on = state.metric == m
+                val bg by animateColorAsState(if (on) NH.Lime else NH.Track, tween(220), label = "metric")
+                val fg by animateColorAsState(if (on) NH.Bg else NH.Muted, tween(220), label = "metricText")
                 Text(
-                    m.label, color = if (on) NH.Bg else NH.Muted, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) NH.Lime else NH.Track)
+                    m.label, color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).background(bg)
                         .clickable { state.metric = m }.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }

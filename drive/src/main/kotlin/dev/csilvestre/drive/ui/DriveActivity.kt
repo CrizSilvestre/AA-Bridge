@@ -66,19 +66,39 @@ internal val FULL: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.(
  * name stayed from the first, lime-only palette. Reads are Compose state, so a theme change repaints.
  */
 object NH {
-    private val p get() = dev.csilvestre.drive.theme.NhThemes.current
-    val Bg get() = Color(p.bg)
-    val Tile get() = Color(p.tile)
-    val Border get() = Color(p.border)
-    val Track get() = Color(p.track)
-    val Lime get() = Color(p.accent)
-    val OnAccent get() = Color(p.onAccent)
-    val Glow get() = Color(p.glow)
-    val Steel get() = Color(p.steel)
-    val Amber get() = Color(p.warn)
-    val Red get() = Color(p.bad)
-    val Text get() = Color(p.text)
-    val Muted get() = Color(p.muted)
+    // A theme change fades from the old palette to the new one (ThemeFade drives [t]).
+    private var from by mutableStateOf(dev.csilvestre.drive.theme.NhThemes.NIGHTHAWK)
+    private var to by mutableStateOf<dev.csilvestre.drive.theme.NhPalette?>(null)
+    private var t by mutableFloatStateOf(1f)
+    private fun c(f: (dev.csilvestre.drive.theme.NhPalette) -> Int): Color {
+        val target = to ?: dev.csilvestre.drive.theme.NhThemes.current
+        return if (t >= 1f) Color(f(target)) else androidx.compose.ui.graphics.lerp(Color(f(from)), Color(f(target)), t)
+    }
+    val Bg get() = c { it.bg }
+    val Tile get() = c { it.tile }
+    val Border get() = c { it.border }
+    val Track get() = c { it.track }
+    val Lime get() = c { it.accent }
+    val OnAccent get() = c { it.onAccent }
+    val Glow get() = c { it.glow }
+    val Steel get() = c { it.steel }
+    val Amber get() = c { it.warn }
+    val Red get() = c { it.bad }
+    val Text get() = c { it.text }
+    val Muted get() = c { it.muted }
+
+    /** Put once at the root: when the theme changes, every colour eases over to it. */
+    @Composable
+    fun ThemeFade() {
+        val target = dev.csilvestre.drive.theme.NhThemes.current
+        LaunchedEffect(target) {
+            val old = to
+            to = target
+            if (old == null || old === target) return@LaunchedEffect
+            from = old
+            androidx.compose.animation.core.animate(0f, 1f, animationSpec = androidx.compose.animation.core.tween(420)) { v, _ -> t = v }
+        }
+    }
 }
 
 internal fun nhScheme() = darkColorScheme(
@@ -94,7 +114,7 @@ class DriveActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         dev.csilvestre.drive.theme.NhThemes.load(this)
-        setContent { MaterialTheme(colorScheme = nhScheme()) { DriveApp(::requestPerms) } }
+        setContent { NH.ThemeFade(); MaterialTheme(colorScheme = nhScheme()) { DriveApp(::requestPerms) } }
     }
 
     private fun requestPerms() {
