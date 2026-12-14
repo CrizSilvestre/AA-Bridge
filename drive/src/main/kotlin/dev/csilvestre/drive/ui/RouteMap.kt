@@ -31,7 +31,7 @@ import dev.csilvestre.drive.data.DriveDao
 import dev.csilvestre.drive.data.Event
 import dev.csilvestre.drive.data.RoutePoint
 import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
@@ -43,17 +43,27 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** CARTO Dark Matter: OpenStreetMap streets drawn dark, so the lime route stands out. */
-private val DARK_TILES = XYTileSource(
-    "CartoDarkMatter", 0, 19, 256, ".png",
-    arrayOf(
-        "https://a.basemaps.cartocdn.com/dark_all/",
-        "https://b.basemaps.cartocdn.com/dark_all/",
-        "https://c.basemaps.cartocdn.com/dark_all/",
-        "https://d.basemaps.cartocdn.com/dark_all/",
-    ),
-    "© OpenStreetMap contributors © CARTO",
-)
+/**
+ * OpenStreetMap's own tiles need no key (CARTO's dark ones now do). They are light, so we turn
+ * them dark on the phone: invert, take out most of the colour, dim with a cool tint. Streets end
+ * up light grey on near-black, and the lime route stands out the same way.
+ */
+private fun nighthawkTiles(): android.graphics.ColorMatrixColorFilter {
+    val m = android.graphics.ColorMatrix(floatArrayOf(
+        -1f, 0f, 0f, 0f, 255f,
+        0f, -1f, 0f, 0f, 255f,
+        0f, 0f, -1f, 0f, 255f,
+        0f, 0f, 0f, 1f, 0f,
+    ))
+    m.postConcat(android.graphics.ColorMatrix().apply { setSaturation(0.18f) })
+    m.postConcat(android.graphics.ColorMatrix(floatArrayOf(
+        0.78f, 0f, 0f, 0f, -18f,
+        0f, 0.80f, 0f, 0f, -16f,
+        0f, 0f, 0.86f, 0f, -10f,
+        0f, 0f, 0f, 1f, 0f,
+    )))
+    return android.graphics.ColorMatrixColorFilter(m)
+}
 
 /** Steel crawling in town, lime at normal speed, amber from 110 km/h: the same as the legend. */
 internal fun speedColor(kmh: Double?): Color = when {
@@ -100,7 +110,8 @@ internal fun RouteMap(
                     osmdroidTileCache = File(ctx.cacheDir, "osmdroid/tiles")
                 }
                 MapView(ctx).apply {
-                    setTileSource(DARK_TILES)
+                    setTileSource(TileSourceFactory.MAPNIK)
+                    overlayManager.tilesOverlay.setColorFilter(nighthawkTiles())
                     setMultiTouchControls(interactive)
                     zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
                     isTilesScaledToDpi = true
@@ -186,7 +197,7 @@ internal fun RouteMap(
         )
         // The tile licence asks for this credit wherever the map shows.
         Text(
-            "© OpenStreetMap · © CARTO", color = NH.Muted, fontSize = 9.sp,
+            "© OpenStreetMap", color = NH.Muted, fontSize = 9.sp,
             modifier = Modifier.align(Alignment.BottomEnd).background(NH.Bg.copy(alpha = 0.7f), RoundedCornerShape(topStart = 6.dp))
                 .padding(horizontal = 6.dp, vertical = 2.dp),
         )
