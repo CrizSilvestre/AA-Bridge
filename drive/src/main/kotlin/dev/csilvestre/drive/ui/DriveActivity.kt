@@ -186,14 +186,19 @@ internal fun DriveApp(requestPerms: () -> Unit) {
             Spacer(Modifier.weight(1f))
         }
         Box(Modifier.weight(1f).fillMaxHeight()) {
+            // Warm the shared queries once, so every tab opens with its data already there.
+            live<List<Trip>?>("trips", null) { dao.tripsFlow() }
+            live<Vehicle?>("vehicle", null) { dao.vehicleFlow() }
             val id = openTrip
-            if (id != null) TripDetail(dao, id, back = { openTrip = null }, openMap = { ids, title -> mapReq = ids to title })
-            else when (tab) {
+            androidx.compose.animation.Crossfade(id to tab, animationSpec = androidx.compose.animation.core.tween(180), label = "screen") { (shownId, shownTab) ->
+            if (shownId != null) TripDetail(dao, shownId, back = { openTrip = null }, openMap = { ids, title -> mapReq = ids to title })
+            else when (shownTab) {
                 Tab.HOME -> HomeScreen(dao, requestPerms, openTrip = { openTrip = it }, openStats = { stats.show(dev.csilvestre.drive.analysis.Span.WEEK); tab = Tab.TRIPS })
                 Tab.TRIPS -> TripsDashboard(dao, stats, open = { openTrip = it }, openMap = { ids, title -> mapReq = ids to title })
                 Tab.FUEL -> FuelScreen(dao)
                 Tab.SERVICE -> ServiceScreen(dao)
                 Tab.SETTINGS -> SettingsScreen(dao)
+            }
             }
         }
         }
@@ -300,12 +305,12 @@ internal fun eventIcon(type: String) = when (type) {
 internal fun HomeScreen(dao: DriveDao, requestPerms: () -> Unit, openTrip: (Long) -> Unit, openStats: () -> Unit) {
     val ctx = LocalContext.current
     val live by TripService.live.collectAsState()
-    val trips by remember(dao) { dao.tripsFlow() }.collectAsState(initial = emptyList())
-    val vehicle by remember(dao) { dao.vehicleFlow() }.collectAsState(initial = null)
+    val trips = (live<List<Trip>?>("trips", null) { dao.tripsFlow() }.value ?: emptyList())
+    val vehicle by live<Vehicle?>("vehicle", null) { dao.vehicleFlow() }
     val weekStart = remember {
-        Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -7) }.timeInMillis
+        Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -7); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
     }
-    val week by dao.totalsSince(weekStart).collectAsState(initial = TripTotals(0, 0.0, 0, null))
+    val week by live("week:${weekStart / 3_600_000}", TripTotals(0, 0.0, 0, null)) { dao.totalsSince(weekStart) }
 
     val hero: @Composable () -> Unit = {
         Header(if (live != null) "En viaje" else "Listo para salir", vehicle?.name)
@@ -475,14 +480,14 @@ internal fun TripRow(t: Trip, modifier: Modifier = Modifier, onClick: () -> Unit
 internal fun TripDetail(dao: DriveDao, id: Long, back: () -> Unit, openMap: (List<Long>, String) -> Unit) {
     var trip by remember { mutableStateOf<Trip?>(null) }
     var samples by remember { mutableStateOf<List<Sample>>(emptyList()) }
-    val events by remember(dao, id) { dao.eventsFlow(id) }.collectAsState(initial = emptyList())
+    val events by live("events:$id", emptyList()) { dao.eventsFlow(id) }
     var confirmDelete by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(id) { trip = dao.trip(id); samples = dao.samples(id) }
     val t = trip
-    val vehicle by remember(dao) { dao.vehicleFlow() }.collectAsState(initial = null)
+    val vehicle by live<Vehicle?>("vehicle", null) { dao.vehicleFlow() }
     val vid = vehicle?.id ?: -1L
-    val fills by remember(dao, vid) { dao.fillsFlow(vid) }.collectAsState(initial = emptyList())
+    val fills by live("fills:$vid", emptyList()) { dao.fillsFlow(vid) }
     val economy = remember(fills) { FuelEconomy.average(fills.map { FuelFillIn(it.odometerKm, it.liters, it.fullTank, it.priceTotal) }) }
 
     val topBar: @Composable () -> Unit = {
@@ -642,10 +647,10 @@ internal fun SpeedChart(samples: List<Sample>, events: List<Event>) {
 
 @Composable
 internal fun FuelScreen(dao: DriveDao) {
-    val vehicle by remember(dao) { dao.vehicleFlow() }.collectAsState(initial = null)
+    val vehicle by live<Vehicle?>("vehicle", null) { dao.vehicleFlow() }
     val v = vehicle ?: return
-    val fills by remember(dao, v.id) { dao.fillsFlow(v.id) }.collectAsState(initial = emptyList())
-    val driven by remember(dao, v.id) { dao.totalDistanceFlow(v.id) }.collectAsState(initial = 0.0)
+    val fills by live("fills:${v.id}", emptyList()) { dao.fillsFlow(v.id) }
+    val driven by live("driven:${v.id}", 0.0) { dao.totalDistanceFlow(v.id) }
     val economy = remember(fills) { FuelEconomy.average(fills.map { FuelFillIn(it.odometerKm, it.liters, it.fullTank, it.priceTotal) }) }
     var adding by remember { mutableStateOf(false) }
     var editingFill by remember { mutableStateOf<FuelFill?>(null) }
@@ -848,10 +853,10 @@ internal fun Chip(label: String, color: Color) {
 
 @Composable
 internal fun ServiceScreen(dao: DriveDao) {
-    val vehicle by remember(dao) { dao.vehicleFlow() }.collectAsState(initial = null)
+    val vehicle by live<Vehicle?>("vehicle", null) { dao.vehicleFlow() }
     val v = vehicle ?: return
-    val items by remember(dao, v.id) { dao.itemsFlow(v.id) }.collectAsState(initial = emptyList())
-    val driven by remember(dao, v.id) { dao.totalDistanceFlow(v.id) }.collectAsState(initial = 0.0)
+    val items by live("items:${v.id}", emptyList()) { dao.itemsFlow(v.id) }
+    val driven by live("driven:${v.id}", 0.0) { dao.totalDistanceFlow(v.id) }
     val odo = v.odometerStartKm + driven / 1000.0
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf<MaintenanceItem?>(null) }
@@ -1089,9 +1094,9 @@ internal fun SettingsScreen(dao: DriveDao) {
     val ctx = LocalContext.current
     val db = remember { DriveDatabase.get(ctx) }
     val scope = rememberCoroutineScope()
-    val vehicle by remember(dao) { dao.vehicleFlow() }.collectAsState(initial = null)
+    val vehicle by live<Vehicle?>("vehicle", null) { dao.vehicleFlow() }
     val vehicleId = vehicle?.id ?: -1L
-    val driven by remember(dao, vehicleId) { dao.totalDistanceFlow(vehicleId) }.collectAsState(initial = 0.0)
+    val driven by live("driven:$vehicleId", 0.0) { dao.totalDistanceFlow(vehicleId) }
     var autoLink by remember { mutableStateOf(DrivePrefs.autoWithLink(ctx)) }
     var voice by remember { mutableStateOf(DrivePrefs.voice(ctx)) }
     var btName by remember { mutableStateOf(DrivePrefs.carBtName(ctx)) }

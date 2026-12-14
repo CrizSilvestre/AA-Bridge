@@ -24,7 +24,7 @@ android {
         minSdk = 29
         targetSdk = 34
         versionCode = 7
-        versionName = "1.6.1-nighthawk"
+        versionName = "1.6.2-nighthawk"
         buildConfigField("String", "GIT_SHA", "\"${gitSha()}\"")
     }
 
@@ -61,6 +61,9 @@ android {
         // The APK you install is the debug build. Shrinking drops the unused parts of the libraries
         // (mostly the big Material icons pack): ~60 MB down to a fraction. Our own code is kept whole.
         debug {
+            // Not debuggable: a debuggable app runs Compose without ahead-of-time compilation and
+            // stutters (animations, tab changes). This build is the one used in the car.
+            isDebuggable = false
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro")
         }
@@ -92,6 +95,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.activity:activity-compose:1.9.0")
+    // Installs the libraries' baseline profiles so Compose is compiled ahead of time: smooth from the first run.
+    implementation("androidx.profileinstaller:profileinstaller:1.3.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")

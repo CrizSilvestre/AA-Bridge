@@ -1,6 +1,6 @@
-# Shrink only: remove unused library code, nothing renamed or rewritten.
+# Shrink and optimise the libraries (Compose runs much smoother optimised). Nothing is renamed,
+# and our own code is kept as written (below).
 -dontobfuscate
--dontoptimize
 
 # Keep every class of Nighthawk Link (dev.caraalink) and Nighthawk Drive (dev.csilvestre) as written.
 -keep class dev.caraalink.** { *; }

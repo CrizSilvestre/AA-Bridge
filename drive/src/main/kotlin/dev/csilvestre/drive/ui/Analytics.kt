@@ -93,10 +93,10 @@ internal fun TripsDashboard(
     openMap: (List<Long>, String) -> Unit,
 ) {
     val periods = remember { Periods() }
-    val allTrips by remember(dao) { dao.tripsFlow() }.collectAsState(initial = null)
-    val vehicle by remember(dao) { dao.vehicleFlow() }.collectAsState(initial = null)
+    val allTrips by live<List<Trip>?>("trips", null) { dao.tripsFlow() }
+    val vehicle by live<Vehicle?>("vehicle", null) { dao.vehicleFlow() }
     val vid = vehicle?.id ?: -1L
-    val fills by remember(dao, vid) { dao.fillsFlow(vid) }.collectAsState(initial = emptyList())
+    val fills by live("fills:$vid", emptyList()) { dao.fillsFlow(vid) }
     var sort by remember { mutableStateOf(SortBy.RECENT) }
     val now = remember(state.span, state.offset) { System.currentTimeMillis() }
 
