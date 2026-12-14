@@ -128,6 +128,7 @@ internal fun TripsDashboard(
     LaunchedEffect(range, trips.size) { eventCounts = dao.eventCounts(range.from, range.to) }
     val economy = remember(fills) { FuelEconomy.average(fills.map { FuelFillIn(it.odometerKm, it.liters, it.fullTank, it.priceTotal) }) }
     val paid = remember(fills, range) { fills.filter { it.at in range }.sumOf { it.priceTotal ?: 0.0 } }
+    val prevPaid = remember(fills, prev) { prev?.let { r -> fills.filter { it.at in r }.sumOf { f -> f.priceTotal ?: 0.0 } } }
 
     LazyVerticalGrid(
         GridCells.Adaptive(340.dp), Modifier.fillMaxSize(),
@@ -138,7 +139,7 @@ internal fun TripsDashboard(
         item(span = FULL) {
             PeriodPicker(state, range.label, canGoBack = range.from > first)
         }
-        item(span = FULL) { KpiGrid(summary, prevSummary, economy, paid) }
+        item(span = FULL) { KpiGrid(summary, prevSummary, economy, paid, prevPaid) }
         if (inRange.isEmpty()) {
             item(span = FULL) {
                 EmptyState(Icons.Rounded.EventBusy, "Sin viajes en ${range.label.lowercase()}", "Cambia el periodo con las flechas o elige otro arriba.")
@@ -232,11 +233,14 @@ private fun PeriodPicker(state: StatsState, label: String, canGoBack: Boolean) {
 
 /** A stat with its change against the previous period. [goodUp]: null = neutral colour. */
 @Composable
-private fun Kpi(label: String, value: String, unit: String?, delta: Double?, goodUp: Boolean?, modifier: Modifier) {
+private fun Kpi(label: String, value: String, unit: String?, delta: Double?, goodUp: Boolean?, modifier: Modifier, prefix: String? = null) {
     TileBox(modifier) {
         Text(label, color = NH.Muted, fontSize = 12.sp, maxLines = 1)
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, color = NH.Text, fontSize = 19.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            // Never wrap: a wrapped "RD$ 31,416" showed only "RD$". Long numbers get a smaller size.
+            if (prefix != null) Text("$prefix ", color = NH.Muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 3.dp), maxLines = 1, softWrap = false)
+            val size = when { value.length > 7 -> 15.sp; value.length > 5 -> 17.sp; else -> 19.sp }
+            Text(value, color = NH.Text, fontSize = size, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip)
             if (unit != null) Text(" $unit", color = NH.Muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 3.dp), maxLines = 1)
         }
         if (delta != null && kotlin.math.abs(delta) >= 0.005) {
@@ -248,7 +252,10 @@ private fun Kpi(label: String, value: String, unit: String?, delta: Double?, goo
 }
 
 @Composable
-private fun KpiGrid(s: PeriodSummary, p: PeriodSummary?, economy: Economy?, paid: Double) {
+private fun money(v: Double) = if (v < 100_000) miles(v) else String.format(Locale.US, "%.0fk", v / 1000)
+
+@Composable
+private fun KpiGrid(s: PeriodSummary, p: PeriodSummary?, economy: Economy?, paid: Double, prevPaid: Double?) {
     Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Kpi("Viajes", "${s.trips}", null, p?.let { Periods.delta(s.trips.toDouble(), it.trips.toDouble()) }, null, Modifier.weight(1f))
@@ -261,9 +268,10 @@ private fun KpiGrid(s: PeriodSummary, p: PeriodSummary?, economy: Economy?, paid
             // Spending: what the fill-ups of the period cost, or an estimate from your real km/L.
             val est = economy?.costPerKm?.let { it * s.km }
             Kpi(
-                if (paid > 0) "Pagado" else "Gasto est.",
-                when { paid > 0 -> "RD$ ${miles(paid)}"; est != null -> "RD$ ${miles(est)}"; else -> "—" },
-                null, null, null, Modifier.weight(1f),
+                if (paid > 0) "Gasolina pagada" else "Gasto est.",
+                when { paid > 0 -> money(paid); est != null -> money(est); else -> "—" },
+                null, if (paid > 0 && prevPaid != null && prevPaid > 0) Periods.delta(paid, prevPaid) else null, false, Modifier.weight(1f),
+                prefix = if (paid > 0 || est != null) "RD$" else null,
             )
         }
     }
@@ -338,12 +346,14 @@ private fun BarChart(buckets: List<Bucket>, metric: Metric, selected: Int?, onTa
     ) {
         val axisW = 30.dp.toPx()
         val labelH = 18.dp.toPx()
-        val chartH = size.height - labelH
+        val topPad = 14.dp.toPx() // room for the top axis value inside the chart
+        val base = size.height - labelH
+        val chartH = base - topPad
         val slot = (size.width - axisW) / buckets.size
         val barW = (slot * 0.62f).coerceAtMost(28.dp.toPx())
         // Grid + axis values.
         for (k in 0..2) {
-            val y = chartH - chartH * k / 2f
+            val y = base - chartH * k / 2f
             drawLine(NH.Track, Offset(axisW, y), Offset(size.width, y), 1f)
             val v = top * k / 2
             drawIntoCanvas { it.nativeCanvas.drawText(if (v >= 1000) "${(v / 1000).toInt()}k" else "${v.toInt()}", 0f, y - 3.dp.toPx(), axisPaint) }
@@ -356,16 +366,16 @@ private fun BarChart(buckets: List<Bucket>, metric: Metric, selected: Int?, onTa
                 metric == Metric.SCORE -> scoreColor(v.toInt())
                 else -> NH.Lime
             }.let { c -> if (selected != null && selected != i && v > 0) c.copy(alpha = 0.3f) else c }
-            if (selected == i) drawRoundRect(NH.Lime.copy(alpha = 0.10f), Offset(axisW + slot * i, 0f), Size(slot, chartH), CornerRadius(6.dp.toPx()))
+            if (selected == i) drawRoundRect(NH.Lime.copy(alpha = 0.10f), Offset(axisW + slot * i, topPad), Size(slot, chartH), CornerRadius(6.dp.toPx()))
             val barH = if (v <= 0) 3.dp.toPx() else h.coerceAtLeast(4.dp.toPx())
-            drawRoundRect(color, Offset(cx - barW / 2, chartH - barH), Size(barW, barH), CornerRadius(minOf(barW / 2, 6.dp.toPx())))
+            drawRoundRect(color, Offset(cx - barW / 2, base - barH), Size(barW, barH), CornerRadius(minOf(barW / 2, 6.dp.toPx())))
             if (i % every == 0 || i == selected || (every > 1 && i == buckets.lastIndex && (buckets.lastIndex % every) >= every / 2 + 1)) {
                 labelPaint.color = (if (i == selected) NH.Lime else NH.Muted).toArgb()
                 drawIntoCanvas { it.nativeCanvas.drawText(buckets[i].label, cx, size.height - 3.dp.toPx(), labelPaint) }
             }
         }
         avg?.let {
-            val y = chartH - (it / top).toFloat().coerceIn(0f, 1f) * chartH
+            val y = base - (it / top).toFloat().coerceIn(0f, 1f) * chartH
             drawLine(NH.Steel.copy(alpha = 0.7f), Offset(axisW, y), Offset(size.width, y), 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f)))
         }
     }
