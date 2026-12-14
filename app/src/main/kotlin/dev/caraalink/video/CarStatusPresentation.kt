@@ -35,6 +35,7 @@ class CarStatusPresentation(
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        dev.csilvestre.drive.theme.NhThemes.load(context)
         if (screen == CarScreen.SUPPORT) {
             setContentView(supportPage())
             return
@@ -186,12 +187,12 @@ class CarStatusPresentation(
     private fun driveButton(open: () -> Unit) = TextView(context).apply {
         text = "Nighthawk Drive"
         textSize = 20f
-        setTextColor(Color.parseColor("#C6F432"))
+        setTextColor(ACCENT)
         typeface = Typeface.DEFAULT_BOLD
         setPadding(dp(36), dp(14), dp(36), dp(14))
         background = GradientDrawable().apply {
-            setColor(Color.parseColor("#141619")); cornerRadius = dp(40).toFloat()
-            setStroke(dp(2), Color.parseColor("#C6F432"))
+            setColor(SURFACE); cornerRadius = dp(40).toFloat()
+            setStroke(dp(2), ACCENT)
         }
         isClickable = true
         setOnClickListener { open() }
@@ -205,15 +206,16 @@ class CarStatusPresentation(
     ).toInt()
 
     private companion object {
-        // The phone's Nighthawk palette (ui/theme/Theme.kt Dash).
-        val BACKGROUND = Color.parseColor("#0A0B0C")
-        val SURFACE = Color.parseColor("#141619")
-        val HIGHLIGHT = Color.parseColor("#1B230A")
-        val ACCENT = Color.parseColor("#C6F432")
-        val BRAND = Color.parseColor("#8DB31F")
-        val MUTED = Color.parseColor("#8E969E")
-        val TEXT = Color.parseColor("#ECEEF0")
-        val AMBER = Color.parseColor("#FBBF24")
+        // The phone's Nighthawk theme (Drive → Ajustes → Apariencia).
+        private val P get() = dev.csilvestre.drive.theme.NhThemes.current
+        val BACKGROUND get() = P.bg
+        val SURFACE get() = P.tile
+        val HIGHLIGHT get() = P.glow
+        val ACCENT get() = P.accent
+        val BRAND get() = P.accentDeep
+        val MUTED get() = P.muted
+        val TEXT get() = P.text
+        val AMBER get() = P.warn
         // About 5 car pixels per QR module, so a phone camera picks it up from the passenger seat.
         const val QR_DP = 200
         const val CARD_DP = 360

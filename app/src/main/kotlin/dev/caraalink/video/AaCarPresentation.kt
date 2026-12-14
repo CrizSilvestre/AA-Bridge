@@ -183,13 +183,14 @@ class AaCarPresentation(
             text = "DRIVE"
             textSize = 16f
             letterSpacing = 0.12f
-            setTextColor(Color.parseColor("#C6F432"))
+            val pal = dev.csilvestre.drive.theme.NhThemes.load(context)
+            setTextColor(pal.accent)
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setPadding(dp(18), dp(12), dp(18), dp(12))
             background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(Color.parseColor("#CC141619")); cornerRadius = dp(28).toFloat()
-                setStroke(dp(2), Color.parseColor("#C6F432"))
+                setColor((pal.tile and 0x00FFFFFF) or (0xCC shl 24)); cornerRadius = dp(28).toFloat()
+                setStroke(dp(2), pal.accent)
             }
             isClickable = true
             setOnClickListener { open() }

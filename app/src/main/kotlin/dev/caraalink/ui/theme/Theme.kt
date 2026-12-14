@@ -12,24 +12,26 @@ import androidx.compose.ui.text.font.FontWeight
  * fine, amber when something needs you. Names kept from the upstream palette to keep the diff small.
  */
 object Dash {
-    val Background = Color(0xFF0A0B0C)
-    val Tile = Color(0xFF141619)
-    val TileBorder = Color(0xFF26292D)
-    val Track = Color(0xFF1C1F23)
-    val Teal = Color(0xFFC6F432)
-    val Cyan = Color(0xFFA9B8C4)
-    val Amber = Color(0xFFFBBF24)
+    // Shared with Nighthawk Drive and the car screen: one theme for everything (Drive → Ajustes → Apariencia).
+    private val p get() = dev.csilvestre.drive.theme.NhThemes.current
+    val Background get() = Color(p.bg)
+    val Tile get() = Color(p.tile)
+    val TileBorder get() = Color(p.border)
+    val Track get() = Color(p.track)
+    val Teal get() = Color(p.accent)
+    val Cyan get() = Color(p.steel)
+    val Amber get() = Color(p.warn)
     val Orange = Color(0xFFF97316)
-    val Text = Color(0xFFECEEF0)
-    val Muted = Color(0xFF8E969E)
-    val GlowTeal = Color(0xFF1B230A)
+    val Text get() = Color(p.text)
+    val Muted get() = Color(p.muted)
+    val GlowTeal get() = Color(p.glow)
     val GlowAmber = Color(0xFF2A1D0A)
-    val GlowIdle = Color(0xFF15181B)
+    val GlowIdle get() = Color(p.track)
 }
 
-private val Scheme = darkColorScheme(
-    primary = Dash.Teal, onPrimary = Color(0xFF141A02),
-    primaryContainer = Dash.GlowTeal, onPrimaryContainer = Color(0xFFE4FF9E),
+private fun scheme() = darkColorScheme(
+    primary = Dash.Teal, onPrimary = Color(dev.csilvestre.drive.theme.NhThemes.current.onAccent),
+    primaryContainer = Dash.GlowTeal, onPrimaryContainer = Dash.Text,
     secondary = Dash.Cyan, onSecondary = Color(0xFF121619),
     tertiary = Dash.Amber, onTertiary = Color(0xFF1A0F02),
     tertiaryContainer = Dash.GlowAmber, onTertiaryContainer = Color(0xFFFDE68A),
@@ -37,8 +39,8 @@ private val Scheme = darkColorScheme(
     background = Dash.Background, onBackground = Dash.Text,
     surface = Dash.Background, onSurface = Dash.Text,
     surfaceVariant = Dash.Track, onSurfaceVariant = Dash.Muted,
-    surfaceContainerLowest = Color(0xFF0C0D0F), surfaceContainerLow = Color(0xFF101214),
-    surfaceContainer = Dash.Tile, surfaceContainerHigh = Color(0xFF181B1E), surfaceContainerHighest = Color(0xFF1D2024),
+    surfaceContainerLowest = Dash.Background, surfaceContainerLow = Dash.Background,
+    surfaceContainer = Dash.Tile, surfaceContainerHigh = Dash.Track, surfaceContainerHighest = Dash.TileBorder,
     outline = Dash.TileBorder, outlineVariant = Dash.Track,
 )
 
@@ -53,5 +55,6 @@ private val Type = Base.copy(
 
 @Composable
 fun AaBridgeTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = Scheme, typography = Type, content = content)
+    dev.csilvestre.drive.theme.NhThemes.load(androidx.compose.ui.platform.LocalContext.current)
+    MaterialTheme(colorScheme = scheme(), typography = Type, content = content)
 }

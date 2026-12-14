@@ -23,6 +23,7 @@ class DriveCarPresentation(
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lateinit var view: DriveDashView
+        dev.csilvestre.drive.theme.NhThemes.load(context)
         view = DriveDashView(context, onToggleTrip = { toggleTrip(view) }, onAndroidAuto = onAndroidAuto)
         view.hasPermission = TripService.hasLocationPermission(context)
         setContentView(view)

@@ -46,16 +46,18 @@ class DriveDashView(
     var notice: String? = null
         set(v) { field = v; invalidate() }
 
-    private val bg = Color.parseColor("#0A0B0C")
-    private val tile = Color.parseColor("#141619")
-    private val border = Color.parseColor("#26292D")
-    private val track = Color.parseColor("#1C1F23")
-    private val lime = Color.parseColor("#C6F432")
-    private val steel = Color.parseColor("#A9B8C4")
-    private val amber = Color.parseColor("#FBBF24")
-    private val red = Color.parseColor("#F87171")
-    private val text = Color.parseColor("#ECEEF0")
-    private val muted = Color.parseColor("#8E969E")
+    // The phone's theme (Ajustes → Apariencia), read on every frame.
+    private val pal get() = dev.csilvestre.drive.theme.NhThemes.current
+    private val bg get() = pal.bg
+    private val tile get() = pal.tile
+    private val border get() = pal.border
+    private val track get() = pal.track
+    private val lime get() = pal.accent
+    private val steel get() = pal.steel
+    private val amber get() = pal.warn
+    private val red get() = pal.bad
+    private val text get() = pal.text
+    private val muted get() = pal.muted
 
     private val bold = Typeface.create("sans-serif-condensed", Typeface.BOLD)
     private val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
@@ -262,7 +264,7 @@ class DriveDashView(
     private fun drawButton(c: Canvas, r: RectF, label: String, primary: Boolean, u: Float) {
         val isPressed = pressed?.rect == r
         val color = when {
-            primary && isPressed -> Color.parseColor("#A8D11F")
+            primary && isPressed -> pal.accentDeep
             primary -> lime
             isPressed -> border
             else -> track

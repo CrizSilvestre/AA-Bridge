@@ -61,24 +61,31 @@ internal val FULL: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.(
     { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
 
 /** Nighthawk palette, same values as Nighthawk Link. */
+/**
+ * The active theme's colours (Ajustes → Apariencia). "Lime" is the accent whatever its hue; the
+ * name stayed from the first, lime-only palette. Reads are Compose state, so a theme change repaints.
+ */
 object NH {
-    val Bg = Color(0xFF0A0B0C)
-    val Tile = Color(0xFF141619)
-    val Border = Color(0xFF26292D)
-    val Track = Color(0xFF1C1F23)
-    val Lime = Color(0xFFC6F432)
-    val Steel = Color(0xFFA9B8C4)
-    val Amber = Color(0xFFFBBF24)
-    val Red = Color(0xFFF87171)
-    val Text = Color(0xFFECEEF0)
-    val Muted = Color(0xFF8E969E)
+    private val p get() = dev.csilvestre.drive.theme.NhThemes.current
+    val Bg get() = Color(p.bg)
+    val Tile get() = Color(p.tile)
+    val Border get() = Color(p.border)
+    val Track get() = Color(p.track)
+    val Lime get() = Color(p.accent)
+    val OnAccent get() = Color(p.onAccent)
+    val Glow get() = Color(p.glow)
+    val Steel get() = Color(p.steel)
+    val Amber get() = Color(p.warn)
+    val Red get() = Color(p.bad)
+    val Text get() = Color(p.text)
+    val Muted get() = Color(p.muted)
 }
 
-internal val scheme = darkColorScheme(
-    primary = NH.Lime, onPrimary = Color(0xFF141A02), secondary = NH.Steel,
+internal fun nhScheme() = darkColorScheme(
+    primary = NH.Lime, onPrimary = NH.OnAccent, secondary = NH.Steel,
     background = NH.Bg, onBackground = NH.Text, surface = NH.Bg, onSurface = NH.Text,
     surfaceVariant = NH.Track, onSurfaceVariant = NH.Muted, surfaceContainer = NH.Tile,
-    surfaceContainerHigh = Color(0xFF181B1E), outline = NH.Border, error = NH.Red,
+    surfaceContainerHigh = NH.Track, outline = NH.Border, error = NH.Red,
 )
 
 class DriveActivity : ComponentActivity() {
@@ -86,7 +93,8 @@ class DriveActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme(colorScheme = scheme) { DriveApp(::requestPerms) } }
+        dev.csilvestre.drive.theme.NhThemes.load(this)
+        setContent { MaterialTheme(colorScheme = nhScheme()) { DriveApp(::requestPerms) } }
     }
 
     private fun requestPerms() {
@@ -1118,6 +1126,9 @@ internal fun SettingsScreen(dao: DriveDao) {
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         item { Header("Ajustes") }
+
+        item { SectionTitle("Apariencia") }
+        item { ThemePicker() }
 
         item { SectionTitle("Vehículo") }
         item {

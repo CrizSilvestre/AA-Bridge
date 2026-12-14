@@ -65,7 +65,7 @@ class CarBluetoothReceiver : BroadcastReceiver() {
             .setSmallIcon(R.drawable.ic_drive)
             .setContentTitle("${DrivePrefs.carBtName(context) ?: "Carro"} conectado")
             .setContentText("Toca Iniciar viaje para registrarlo.")
-            .setColor(0xFFC6F432.toInt())
+            .setColor(dev.csilvestre.drive.theme.NhThemes.load(context).accent)
             .setAutoCancel(true)
             .setTimeoutAfter(10 * 60_000L)
             .setContentIntent(start)
