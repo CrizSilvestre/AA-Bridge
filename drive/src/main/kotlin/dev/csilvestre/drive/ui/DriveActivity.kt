@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
@@ -56,7 +57,7 @@ import java.util.Date
 import java.util.Locale
 
 /** A grid row that spans every column: headers, notes, buttons. */
-private val FULL: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> androidx.compose.foundation.lazy.grid.GridItemSpan =
+internal val FULL: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> androidx.compose.foundation.lazy.grid.GridItemSpan =
     { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }
 
 /** Nighthawk palette, same values as Nighthawk Link. */
@@ -73,7 +74,7 @@ object NH {
     val Muted = Color(0xFF8E969E)
 }
 
-private val scheme = darkColorScheme(
+internal val scheme = darkColorScheme(
     primary = NH.Lime, onPrimary = Color(0xFF141A02), secondary = NH.Steel,
     background = NH.Bg, onBackground = NH.Text, surface = NH.Bg, onSurface = NH.Text,
     surfaceVariant = NH.Track, onSurfaceVariant = NH.Muted, surfaceContainer = NH.Tile,
@@ -93,21 +94,26 @@ class DriveActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab(val label: String, val icon: ImageVector) {
+internal enum class Tab(val label: String, val icon: ImageVector) {
     HOME("Inicio", Icons.Rounded.Speed),
     TRIPS("Viajes", Icons.Rounded.Route),
-    FUEL("Combustible", Icons.Rounded.LocalGasStation),
+    FUEL("Gasolina", Icons.Rounded.LocalGasStation),
     SERVICE("Servicio", Icons.Rounded.Build),
     SETTINGS("Ajustes", Icons.Rounded.Tune),
 }
 
 @Composable
-private fun DriveApp(requestPerms: () -> Unit) {
+internal fun DriveApp(requestPerms: () -> Unit) {
     val ctx = LocalContext.current
     val dao = remember { DriveDatabase.get(ctx).dao() }
     LaunchedEffect(Unit) { Seed.ensure(dao) }
     var tab by remember { mutableStateOf(Tab.HOME) }
     var openTrip by remember { mutableStateOf<Long?>(null) }
+    var mapReq by remember { mutableStateOf<Pair<List<Long>, String>?>(null) }
+    val stats = remember { StatsState() }
+
+    // A full-screen map covers everything, bars included.
+    mapReq?.let { (ids, title) -> MapScreen(dao, ids, title) { mapReq = null }; return }
 
     val wide = isWide()
     // Back closes a trip first, then returns to Inicio, then leaves the app.
@@ -121,7 +127,7 @@ private fun DriveApp(requestPerms: () -> Unit) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t, onClick = { tab = t },
-                        icon = { Icon(t.icon, contentDescription = null) }, label = { Text(t.label, fontSize = 11.sp) },
+                        icon = { Icon(t.icon, contentDescription = null) }, label = { Text(t.label, fontSize = 11.sp, maxLines = 1, softWrap = false) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = NH.Bg, indicatorColor = NH.Lime,
                             unselectedIconColor = NH.Muted, unselectedTextColor = NH.Muted, selectedTextColor = NH.Lime,
@@ -153,10 +159,10 @@ private fun DriveApp(requestPerms: () -> Unit) {
         }
         Box(Modifier.weight(1f).fillMaxHeight()) {
             val id = openTrip
-            if (id != null) TripDetail(dao, id) { openTrip = null }
+            if (id != null) TripDetail(dao, id, back = { openTrip = null }, openMap = { ids, title -> mapReq = ids to title })
             else when (tab) {
-                Tab.HOME -> HomeScreen(dao, requestPerms) { openTrip = it }
-                Tab.TRIPS -> TripsScreen(dao) { openTrip = it }
+                Tab.HOME -> HomeScreen(dao, requestPerms, openTrip = { openTrip = it }, openStats = { stats.show(dev.csilvestre.drive.analysis.Span.WEEK); tab = Tab.TRIPS })
+                Tab.TRIPS -> TripsDashboard(dao, stats, open = { openTrip = it }, openMap = { ids, title -> mapReq = ids to title })
                 Tab.FUEL -> FuelScreen(dao)
                 Tab.SERVICE -> ServiceScreen(dao)
                 Tab.SETTINGS -> SettingsScreen(dao)
@@ -168,7 +174,7 @@ private fun DriveApp(requestPerms: () -> Unit) {
 
 /** Landscape on a phone, a tablet, or the car screen when the phone is mirrored. */
 @Composable
-private fun isWide(): Boolean {
+internal fun isWide(): Boolean {
     val c = androidx.compose.ui.platform.LocalConfiguration.current
     return c.screenWidthDp > c.screenHeightDp && c.screenWidthDp >= 600
 }
@@ -176,7 +182,7 @@ private fun isWide(): Boolean {
 // ---------- shared pieces ----------
 
 @Composable
-private fun Header(title: String, subtitle: String? = null, inset: Int = 20) {
+internal fun Header(title: String, subtitle: String? = null, inset: Int = 20) {
     Column(Modifier.padding(start = inset.dp, end = inset.dp, top = 20.dp, bottom = 8.dp)) {
         Text("NIGHTHAWK DRIVE", color = NH.Lime, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
         Text(title, color = NH.Text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
@@ -185,7 +191,7 @@ private fun Header(title: String, subtitle: String? = null, inset: Int = 20) {
 }
 
 @Composable
-private fun TileBox(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+internal fun TileBox(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val m = modifier
         .background(NH.Tile, RoundedCornerShape(16.dp))
         .border(1.dp, NH.Border, RoundedCornerShape(16.dp))
@@ -195,7 +201,7 @@ private fun TileBox(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null
 }
 
 @Composable
-private fun Stat(label: String, value: String, modifier: Modifier = Modifier, unit: String? = null) {
+internal fun Stat(label: String, value: String, modifier: Modifier = Modifier, unit: String? = null) {
     TileBox(modifier) {
         Text(label, color = NH.Muted, fontSize = 12.sp)
         Row(verticalAlignment = Alignment.Bottom) {
@@ -205,7 +211,7 @@ private fun Stat(label: String, value: String, modifier: Modifier = Modifier, un
     }
 }
 
-private fun scoreColor(s: Int?) = when {
+internal fun scoreColor(s: Int?) = when {
     s == null -> NH.Muted
     s >= 85 -> NH.Lime
     s >= 65 -> NH.Amber
@@ -213,7 +219,7 @@ private fun scoreColor(s: Int?) = when {
 }
 
 @Composable
-private fun ScoreRing(score: Int?, size: Int, label: String) {
+internal fun ScoreRing(score: Int?, size: Int, label: String) {
     val sweep by animateFloatAsState((score ?: 0) / 100f * 270f, label = "score")
     Box(Modifier.size(size.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
@@ -230,14 +236,14 @@ private fun ScoreRing(score: Int?, size: Int, label: String) {
     }
 }
 
-private fun fmtKm(m: Double?) = if (m == null) "0" else String.format(Locale.US, if (m < 10_000) "%.1f" else "%.0f", m / 1000)
-private fun fmtDur(ms: Long?): String {
+internal fun fmtKm(m: Double?) = if (m == null) "0" else String.format(Locale.US, if (m < 10_000) "%.1f" else "%.0f", m / 1000)
+internal fun fmtDur(ms: Long?): String {
     val m = ((ms ?: 0) / 60_000)
     return if (m >= 60) "${m / 60} h ${m % 60} min" else "$m min"
 }
-private val dateFmt = SimpleDateFormat("EEE d MMM · HH:mm", Locale("es"))
+internal val dateFmt = SimpleDateFormat("EEE d MMM · HH:mm", Locale("es"))
 
-private fun eventLabel(type: String) = when (type) {
+internal fun eventLabel(type: String) = when (type) {
     "HARSH_ACCEL" -> "Aceleración brusca"
     "HARSH_BRAKE" -> "Frenada brusca"
     "HARSH_CORNER" -> "Curva brusca"
@@ -246,7 +252,13 @@ private fun eventLabel(type: String) = when (type) {
     else -> type
 }
 
-private fun eventIcon(type: String) = when (type) {
+internal fun eventDetail(e: Event) = when (e.type) {
+    "LONG_IDLE" -> fmtDur(e.durationMs)
+    "OVERSPEED" -> "máx ${e.peak.toInt()} km/h · ${e.durationMs / 1000} s"
+    else -> String.format(Locale.US, "%.2f g", kotlin.math.abs(e.peak))
+}
+
+internal fun eventIcon(type: String) = when (type) {
     "HARSH_ACCEL" -> Icons.Rounded.TrendingUp
     "HARSH_BRAKE" -> Icons.Rounded.TrendingDown
     "HARSH_CORNER" -> Icons.Rounded.TurnRight
@@ -257,7 +269,7 @@ private fun eventIcon(type: String) = when (type) {
 // ---------- Home ----------
 
 @Composable
-private fun HomeScreen(dao: DriveDao, requestPerms: () -> Unit, openTrip: (Long) -> Unit) {
+internal fun HomeScreen(dao: DriveDao, requestPerms: () -> Unit, openTrip: (Long) -> Unit, openStats: () -> Unit) {
     val ctx = LocalContext.current
     val live by TripService.live.collectAsState()
     val trips by remember(dao) { dao.tripsFlow() }.collectAsState(initial = emptyList())
@@ -290,8 +302,12 @@ private fun HomeScreen(dao: DriveDao, requestPerms: () -> Unit, openTrip: (Long)
         }
     }
     val side: @Composable () -> Unit = {
-        Text("Últimos 7 días", color = NH.Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 8.dp))
-        Row(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Últimos 7 días", color = NH.Muted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text("Ver estadísticas", color = NH.Lime, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = openStats).padding(8.dp))
+        }
+        Row(Modifier.padding(horizontal = 20.dp).clickable(onClick = openStats), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Stat("Viajes", "${week.trips}", Modifier.weight(1f))
             Stat("Distancia", fmtKm(week.distanceM), Modifier.weight(1f), "km")
             Stat("Puntaje", week.avgScore?.toInt()?.toString() ?: "—", Modifier.weight(1f))
@@ -329,7 +345,7 @@ private fun HomeScreen(dao: DriveDao, requestPerms: () -> Unit, openTrip: (Long)
 }
 
 @Composable
-private fun IdlePanel(last: Trip?) {
+internal fun IdlePanel(last: Trip?) {
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         ScoreRing(last?.fuelScore, 200, "último puntaje")
         Spacer(Modifier.height(8.dp))
@@ -341,7 +357,7 @@ private fun IdlePanel(last: Trip?) {
 }
 
 @Composable
-private fun LivePanel(l: dev.csilvestre.drive.service.LiveTrip) {
+internal fun LivePanel(l: dev.csilvestre.drive.service.LiveTrip) {
     // Tick every second so the trip time runs even while GPS is still searching.
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); now = System.currentTimeMillis() } }
@@ -382,7 +398,7 @@ private fun LivePanel(l: dev.csilvestre.drive.service.LiveTrip) {
 
 /** Centre = steady; right = accelerating; left = braking. Turns amber, then red, near the event limits. */
 @Composable
-private fun AccelBar(g: Double) {
+internal fun AccelBar(g: Double) {
     val v = (g / 0.5).coerceIn(-1.0, 1.0).toFloat()
     val color = when {
         g >= 0.30 || g <= -0.35 -> NH.Red
@@ -411,7 +427,7 @@ private fun AccelBar(g: Double) {
 // ---------- Trips ----------
 
 @Composable
-private fun TripRow(t: Trip, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun TripRow(t: Trip, modifier: Modifier = Modifier, onClick: () -> Unit) {
     TileBox(modifier.fillMaxWidth(), onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(48.dp).border(3.dp, scoreColor(t.fuelScore), CircleShape), contentAlignment = Alignment.Center) {
@@ -428,47 +444,7 @@ private fun TripRow(t: Trip, modifier: Modifier = Modifier, onClick: () -> Unit)
 }
 
 @Composable
-private fun TripsScreen(dao: DriveDao, open: (Long) -> Unit) {
-    val trips by remember(dao) { dao.tripsFlow() }.collectAsState(initial = emptyList())
-    LazyVerticalGrid(GridCells.Adaptive(340.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item(span = FULL) { Header("Viajes", "${trips.size} registrados", inset = 10) }
-        if (trips.isEmpty()) item(span = FULL) {
-            EmptyState(
-                Icons.Rounded.Route, "Aún no hay viajes",
-                "Inicia uno desde Inicio o conecta el carro con el registro automático. Los viajes de menos de 100 m no se guardan.",
-            )
-        }
-        if (trips.size >= 2) item(span = FULL) { WeeklyChart(trips) }
-        items(trips, key = { it.id }) { t -> TripRow(t, Modifier.padding(horizontal = 10.dp)) { open(t.id) } }
-    }
-}
-
-/** Average score per week for the last 8 weeks: the habit trend. */
-@Composable
-private fun WeeklyChart(trips: List<Trip>) {
-    val weekMs = 7 * 86_400_000L
-    val now = System.currentTimeMillis()
-    val weeks = (7 downTo 0).map { w ->
-        val from = now - (w + 1) * weekMs
-        val to = now - w * weekMs
-        trips.filter { it.startedAt in from until to }.mapNotNull { it.fuelScore }.takeIf { it.isNotEmpty() }?.average()
-    }
-    TileBox(Modifier.padding(horizontal = 10.dp).fillMaxWidth()) {
-        Text("Tendencia (8 semanas)", color = NH.Muted, fontSize = 12.sp)
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth().height(90.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
-            weeks.forEach { s ->
-                Box(
-                    Modifier.weight(1f).fillMaxHeight(((s ?: 0.0) / 100.0).toFloat().coerceAtLeast(0.04f))
-                        .background(if (s == null) NH.Track else scoreColor(s.toInt()), RoundedCornerShape(6.dp)),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TripDetail(dao: DriveDao, id: Long, back: () -> Unit) {
+internal fun TripDetail(dao: DriveDao, id: Long, back: () -> Unit, openMap: (List<Long>, String) -> Unit) {
     var trip by remember { mutableStateOf<Trip?>(null) }
     var samples by remember { mutableStateOf<List<Sample>>(emptyList()) }
     val events by remember(dao, id) { dao.eventsFlow(id) }.collectAsState(initial = emptyList())
@@ -476,6 +452,10 @@ private fun TripDetail(dao: DriveDao, id: Long, back: () -> Unit) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(id) { trip = dao.trip(id); samples = dao.samples(id) }
     val t = trip
+    val vehicle by remember(dao) { dao.vehicleFlow() }.collectAsState(initial = null)
+    val vid = vehicle?.id ?: -1L
+    val fills by remember(dao, vid) { dao.fillsFlow(vid) }.collectAsState(initial = emptyList())
+    val economy = remember(fills) { FuelEconomy.average(fills.map { FuelFillIn(it.odometerKm, it.liters, it.fullTank, it.priceTotal) }) }
 
     val topBar: @Composable () -> Unit = {
         Row(Modifier.padding(start = 8.dp, top = 12.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -507,6 +487,25 @@ private fun TripDetail(dao: DriveDao, id: Long, back: () -> Unit) {
             Stat("Ralentí", fmtDur(t.idleMs), Modifier.weight(1f))
         }
         Spacer(Modifier.height(10.dp))
+        // What this trip cost, from your own measured km/L.
+        TileBox(Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconTile(Icons.Rounded.LocalGasStation, if (economy != null) NH.Lime else NH.Steel, 40)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Consumo estimado", color = NH.Muted, fontSize = 12.sp)
+                    if (economy != null) {
+                        val km = t.distanceM / 1000
+                        Text(
+                            String.format(Locale.US, "%.1f L", km / economy.kmPerL) + (economy.costPerKm?.let { " · RD$ ${miles(km * it)}" } ?: ""),
+                            color = NH.Text, fontWeight = FontWeight.Bold, fontSize = 18.sp,
+                        )
+                        Text(String.format(Locale.US, "Con tu rendimiento real de %.1f km/L", economy.kmPerL), color = NH.Muted, fontSize = 12.sp)
+                    } else Text("Anota dos tanques llenos en Gasolina para estimarlo.", color = NH.Muted, fontSize = 13.sp)
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
         val reasons = t.scoreReasons.split("|").filter { it.contains(":") }
         TileBox(Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
             Text("Qué restó puntos", color = NH.Muted, fontSize = 12.sp)
@@ -522,7 +521,11 @@ private fun TripDetail(dao: DriveDao, id: Long, back: () -> Unit) {
         }
     }
     val charts: @Composable () -> Unit = {
-        if (samples.count { it.lat != null } > 2) { RouteCard(samples, events); Spacer(Modifier.height(10.dp)) }
+        val route = remember(samples) { samples.filter { it.lat != null && it.lon != null }.map { RoutePoint(it.tripId, it.tMs, it.lat, it.lon, it.gpsSpeedKmh) } }
+        if (route.size > 2) {
+            RouteMapCard(route, events) { openMap(listOf(id), dateFmt.format(Date(t.startedAt)).replaceFirstChar { c -> c.uppercase() }) }
+            Spacer(Modifier.height(10.dp))
+        }
         if (samples.size > 2) { SpeedChart(samples, events); Spacer(Modifier.height(10.dp)) }
         Text("Eventos (${events.size})", color = NH.Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 20.dp, top = 6.dp, bottom = 8.dp))
         if (events.isEmpty()) Text("Ninguno en este viaje.", color = NH.Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp))
@@ -533,11 +536,7 @@ private fun TripDetail(dao: DriveDao, id: Long, back: () -> Unit) {
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(eventLabel(e.type), color = NH.Text, fontWeight = FontWeight.SemiBold)
-                        val detail = when (e.type) {
-                            "LONG_IDLE" -> fmtDur(e.durationMs)
-                            "OVERSPEED" -> "máx ${e.peak.toInt()} km/h · ${e.durationMs / 1000} s"
-                            else -> String.format(Locale.US, "%.2f g", kotlin.math.abs(e.peak))
-                        }
+                        val detail = eventDetail(e)
                         Text("${SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(e.startMs))} · $detail", color = NH.Muted, fontSize = 13.sp)
                     }
                 }
@@ -575,65 +574,9 @@ private fun TripDetail(dao: DriveDao, id: Long, back: () -> Unit) {
     )
 }
 
-/**
- * The route drawn from the trip's own GPS points, no map tiles (works offline): coloured by speed,
- * start and end marked, events where they happened.
- */
-@Composable
-private fun RouteCard(samples: List<Sample>, events: List<Event>) {
-    val pts = remember(samples) { samples.filter { it.lat != null && it.lon != null } }
-    TileBox(Modifier.padding(horizontal = 20.dp).fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Ruta", color = NH.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-            Box(Modifier.size(8.dp).background(NH.Steel, CircleShape)); Text(" salida  ", color = NH.Muted, fontSize = 11.sp)
-            Box(Modifier.size(8.dp).background(NH.Lime, CircleShape)); Text(" llegada  ", color = NH.Muted, fontSize = 11.sp)
-            Box(Modifier.size(8.dp).background(NH.Amber, CircleShape)); Text(" evento", color = NH.Muted, fontSize = 11.sp)
-        }
-        Spacer(Modifier.height(10.dp))
-        Canvas(Modifier.fillMaxWidth().height(220.dp)) {
-            val lat0 = pts.sumOf { it.lat!! } / pts.size
-            val k = kotlin.math.cos(Math.toRadians(lat0))
-            fun x(lon: Double) = lon * k
-            val minX = pts.minOf { x(it.lon!!) }; val maxX = pts.maxOf { x(it.lon!!) }
-            val minY = pts.minOf { it.lat!! }; val maxY = pts.maxOf { it.lat!! }
-            val span = maxOf(maxX - minX, maxY - minY, 1e-5)
-            val pad = 18f
-            val scale = minOf((size.width - 2 * pad) / (maxX - minX).coerceAtLeast(1e-9), (size.height - 2 * pad) / (maxY - minY).coerceAtLeast(1e-9))
-                .let { if (it.isInfinite() || it.isNaN()) ((minOf(size.width, size.height) - 2 * pad) / span) else it }
-            val ox = (size.width - (maxX - minX) * scale) / 2
-            val oy = (size.height - (maxY - minY) * scale) / 2
-            fun at(lat: Double, lon: Double) = Offset((ox + (x(lon) - minX) * scale).toFloat(), (size.height - oy - (lat - minY) * scale).toFloat())
-
-            // Faint grid so the shape reads as a map.
-            val step = size.width / 8
-            var gx = step; while (gx < size.width) { drawLine(NH.Track, Offset(gx, 0f), Offset(gx, size.height), 1f); gx += step }
-            var gy = step; while (gy < size.height) { drawLine(NH.Track, Offset(0f, gy), Offset(size.width, gy), 1f); gy += step }
-
-            // Glow under the line, then the line coloured by speed.
-            val path = Path()
-            pts.forEachIndexed { i, s -> val o = at(s.lat!!, s.lon!!); if (i == 0) path.moveTo(o.x, o.y) else path.lineTo(o.x, o.y) }
-            drawPath(path, NH.Lime.copy(alpha = 0.15f), style = Stroke(14f, cap = StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
-            for (i in 1 until pts.size) {
-                val v = pts[i].gpsSpeedKmh ?: 0.0
-                drawLine(if (v >= 110) NH.Amber else NH.Lime, at(pts[i - 1].lat!!, pts[i - 1].lon!!), at(pts[i].lat!!, pts[i].lon!!), 5f, cap = StrokeCap.Round)
-            }
-            events.forEach { e ->
-                if (e.lat != null && e.lon != null) {
-                    val o = at(e.lat, e.lon)
-                    drawCircle(NH.Bg, 10f, o); drawCircle(if (e.severity == "INFO") NH.Steel else NH.Amber, 7f, o)
-                }
-            }
-            val a = at(pts.first().lat!!, pts.first().lon!!)
-            val b = at(pts.last().lat!!, pts.last().lon!!)
-            drawCircle(NH.Bg, 13f, a); drawCircle(NH.Steel, 9f, a)
-            drawCircle(NH.Bg, 13f, b); drawCircle(NH.Lime, 9f, b)
-        }
-    }
-}
-
 /** Speed over time, with event markers. */
 @Composable
-private fun SpeedChart(samples: List<Sample>, events: List<Event>) {
+internal fun SpeedChart(samples: List<Sample>, events: List<Event>) {
     val t0 = samples.first().tMs
     val span = (samples.last().tMs - t0).coerceAtLeast(1)
     val maxV = (samples.maxOf { it.gpsSpeedKmh ?: 0.0 }.coerceAtLeast(20.0) / 20).let { kotlin.math.ceil(it) * 20 }
@@ -670,7 +613,7 @@ private fun SpeedChart(samples: List<Sample>, events: List<Event>) {
 // ---------- Fuel ----------
 
 @Composable
-private fun FuelScreen(dao: DriveDao) {
+internal fun FuelScreen(dao: DriveDao) {
     val vehicle by remember(dao) { dao.vehicleFlow() }.collectAsState(initial = null)
     val v = vehicle ?: return
     val fills by remember(dao, v.id) { dao.fillsFlow(v.id) }.collectAsState(initial = emptyList())
@@ -686,7 +629,7 @@ private fun FuelScreen(dao: DriveDao) {
         item(span = FULL) {
             Row(Modifier.padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Stat("Rendimiento", economy?.let { String.format(Locale.US, "%.1f", it.kmPerL) } ?: "—", Modifier.weight(1f), "km/L")
-                Stat("Costo por km", economy?.costPerKm?.let { String.format(Locale.US, "%.1f", it) } ?: "—", Modifier.weight(1f), "RD$")
+                Stat("Costo por km", economy?.costPerKm?.let { String.format(Locale.US, "RD$ %.1f", it) } ?: "—", Modifier.weight(1f), "/km")
             }
         }
         item(span = FULL) {
@@ -695,6 +638,10 @@ private fun FuelScreen(dao: DriveDao) {
                 else "Medido en ${economy.km.toInt()} km y ${String.format(Locale.US, "%.0f", economy.liters)} L (método tanque lleno a tanque lleno).",
                 color = NH.Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 10.dp),
             )
+        }
+        if (fills.isNotEmpty()) {
+            item { FuelSpendCard(fills) }
+            item { FuelTankCard(fills) }
         }
         item(span = FULL) {
             Button(
@@ -737,7 +684,7 @@ private fun FuelScreen(dao: DriveDao) {
 
 /** A date button that opens the Nighthawk calendar. Past dates and today only. */
 @Composable
-private fun DateField(value: Long, onChange: (Long) -> Unit) {
+internal fun DateField(value: Long, onChange: (Long) -> Unit) {
     var picking by remember { mutableStateOf(false) }
     OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
         Icon(Icons.Rounded.CalendarMonth, null, tint = NH.Lime, modifier = Modifier.size(20.dp))
@@ -775,7 +722,7 @@ private fun DateField(value: Long, onChange: (Long) -> Unit) {
 }
 
 @Composable
-private fun NumberField(label: String, value: String, onChange: (String) -> Unit) {
+internal fun NumberField(label: String, value: String, onChange: (String) -> Unit) {
     OutlinedTextField(
         value, onChange, label = { Text(label) }, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
@@ -783,7 +730,7 @@ private fun NumberField(label: String, value: String, onChange: (String) -> Unit
 }
 
 @Composable
-private fun FillDialog(existing: FuelFill?, estOdo: Double, dismiss: () -> Unit, save: (at: Long, odo: Double, liters: Double, price: Double?, full: Boolean) -> Unit) {
+internal fun FillDialog(existing: FuelFill?, estOdo: Double, dismiss: () -> Unit, save: (at: Long, odo: Double, liters: Double, price: Double?, full: Boolean) -> Unit) {
     fun num(d: Double?) = d?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: ""
     var at by remember { mutableStateOf(existing?.at ?: System.currentTimeMillis()) }
     var odo by remember { mutableStateOf(existing?.odometerKm?.let(::num) ?: estOdo.toLong().toString()) }
@@ -821,14 +768,14 @@ private fun FillDialog(existing: FuelFill?, estOdo: Double, dismiss: () -> Unit,
 
 /** Same look as the selected tab: icon on a soft rounded tile, tinted by state. */
 @Composable
-private fun IconTile(icon: ImageVector, tint: Color, size: Int = 48) {
+internal fun IconTile(icon: ImageVector, tint: Color, size: Int = 48) {
     Box(
         Modifier.size(size.dp).background(tint.copy(alpha = 0.14f), RoundedCornerShape((size * 0.32).dp)),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size((size * 0.52).dp)) }
 }
 
-private fun serviceIcon(name: String): ImageVector {
+internal fun serviceIcon(name: String): ImageVector {
     val n = name.lowercase()
     return when {
         "transmisi" in n || "dct" in n -> Icons.Rounded.Settings
@@ -844,27 +791,27 @@ private fun serviceIcon(name: String): ImageVector {
     }
 }
 
-private val fullDate = SimpleDateFormat("EEEE d 'de' MMMM yyyy", Locale("es"))
-private val shortDate = SimpleDateFormat("d MMM yyyy", Locale("es"))
+internal val fullDate = SimpleDateFormat("EEEE d 'de' MMMM yyyy", Locale("es"))
+internal val shortDate = SimpleDateFormat("d MMM yyyy", Locale("es"))
 
 /** The date picker works in UTC midnights; we store local time at noon so the day never shifts. */
-private fun localToUtcDay(ms: Long): Long {
+internal fun localToUtcDay(ms: Long): Long {
     val c = Calendar.getInstance().apply { timeInMillis = ms }
     return java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC")).apply {
         clear(); set(c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH))
     }.timeInMillis
 }
-private fun utcDayToLocalNoon(utc: Long): Long {
+internal fun utcDayToLocalNoon(utc: Long): Long {
     val u = java.util.GregorianCalendar(java.util.TimeZone.getTimeZone("UTC")).apply { timeInMillis = utc }
     return Calendar.getInstance().apply {
         clear(); set(u.get(Calendar.YEAR), u.get(Calendar.MONTH), u.get(Calendar.DAY_OF_MONTH), 12, 0)
     }.timeInMillis
 }
 
-private fun miles(v: Double) = String.format(Locale.US, "%,d", v.toLong())
+internal fun miles(v: Double) = String.format(Locale.US, "%,d", v.toLong())
 
 @Composable
-private fun Chip(label: String, color: Color) {
+internal fun Chip(label: String, color: Color) {
     Text(
         label, color = color, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
         modifier = Modifier.background(color.copy(alpha = 0.14f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 4.dp),
@@ -872,7 +819,7 @@ private fun Chip(label: String, color: Color) {
 }
 
 @Composable
-private fun ServiceScreen(dao: DriveDao) {
+internal fun ServiceScreen(dao: DriveDao) {
     val vehicle by remember(dao) { dao.vehicleFlow() }.collectAsState(initial = null)
     val v = vehicle ?: return
     val items by remember(dao, v.id) { dao.itemsFlow(v.id) }.collectAsState(initial = emptyList())
@@ -1048,7 +995,7 @@ private fun ServiceScreen(dao: DriveDao) {
 }
 
 @Composable
-private fun EmptyState(icon: ImageVector, title: String, body: String) {
+internal fun EmptyState(icon: ImageVector, title: String, body: String) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         IconTile(icon, NH.Lime, 84)
         Spacer(Modifier.height(18.dp))
@@ -1061,13 +1008,13 @@ private fun EmptyState(icon: ImageVector, title: String, body: String) {
 // ---------- Settings ----------
 
 @Composable
-private fun SectionTitle(text: String) {
+internal fun SectionTitle(text: String) {
     Text(text.uppercase(), color = NH.Muted, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp,
         modifier = Modifier.padding(start = 24.dp, top = 18.dp, bottom = 8.dp))
 }
 
 @Composable
-private fun SettingRow(
+internal fun SettingRow(
     icon: ImageVector, title: String, subtitle: String?, tint: Color = NH.Lime, enabled: Boolean = true,
     onClick: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null,
 ) {
@@ -1088,7 +1035,7 @@ private fun SettingRow(
 }
 
 @Composable
-private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier.padding(horizontal = 20.dp).fillMaxWidth()
             .background(NH.Tile, RoundedCornerShape(16.dp)).border(1.dp, NH.Border, RoundedCornerShape(16.dp))
@@ -1098,7 +1045,7 @@ private fun SettingsGroup(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun NhSwitch(checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+internal fun NhSwitch(checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Switch(
         checked = checked, onCheckedChange = onChange, enabled = enabled,
         colors = SwitchDefaults.colors(
@@ -1110,7 +1057,7 @@ private fun NhSwitch(checked: Boolean, enabled: Boolean = true, onChange: (Boole
 
 @SuppressLint("MissingPermission")
 @Composable
-private fun SettingsScreen(dao: DriveDao) {
+internal fun SettingsScreen(dao: DriveDao) {
     val ctx = LocalContext.current
     val db = remember { DriveDatabase.get(ctx) }
     val scope = rememberCoroutineScope()
@@ -1351,5 +1298,79 @@ private fun SettingsScreen(dao: DriveDao) {
             },
             dismissButton = { TextButton(onClick = { editVehicle = false }) { Text("Cancelar") } },
         )
+    }
+}
+
+// ---------- Fuel charts ----------
+
+/** RD$ paid per month, last six months. */
+@Composable
+internal fun FuelSpendCard(fills: List<FuelFill>) {
+    val periods = remember { dev.csilvestre.drive.analysis.Periods() }
+    val months = remember { periods.lastMonths(System.currentTimeMillis(), 6) }
+    val spend = months.map { m -> fills.filter { it.at in m }.sumOf { it.priceTotal ?: 0.0 } }
+    val liters = months.map { m -> fills.filter { it.at in m }.sumOf { it.liters } }
+    var sel by remember { mutableStateOf<Int?>(null) }
+    val i = sel ?: months.lastIndex
+    TileBox(Modifier.padding(horizontal = 10.dp).fillMaxWidth()) {
+        CardTitle("Gasto por mes", Icons.Rounded.Payments)
+        Text(months[i].label.replaceFirstChar { it.uppercase() }, color = NH.Muted, fontSize = 12.sp)
+        Text("RD$ ${miles(spend[i])}  ·  ${String.format(Locale.US, "%.1f", liters[i])} L", color = NH.Lime, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(10.dp))
+        val maxV = (spend.maxOrNull() ?: 0.0).coerceAtLeast(1.0)
+        Row(Modifier.fillMaxWidth().height(110.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+            spend.forEachIndexed { k, v ->
+                Box(
+                    Modifier.weight(1f).fillMaxHeight((v / maxV).toFloat().coerceAtLeast(0.03f))
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (v <= 0) NH.Track else if (k == i) NH.Lime else NH.Lime.copy(alpha = 0.35f))
+                        .clickable { sel = k },
+                )
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            months.forEachIndexed { k, m -> Text(m.label, color = if (k == i) NH.Lime else NH.Muted, fontSize = 11.sp, modifier = Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+        }
+    }
+}
+
+/** km/L of each tank (full to full), so you see if the car is drinking more. */
+@Composable
+internal fun FuelTankCard(fills: List<FuelFill>) {
+    val tanks = remember(fills) {
+        val sorted = fills.sortedBy { it.odometerKm }
+        val out = mutableListOf<Triple<Long, Double, Double>>() // date, km/L, km
+        var lastFull: FuelFill? = null
+        var liters = 0.0
+        for (f in sorted) {
+            if (lastFull != null) liters += f.liters
+            if (f.fullTank) {
+                if (lastFull != null && liters > 0) out += Triple(f.at, (f.odometerKm - lastFull.odometerKm) / liters, f.odometerKm - lastFull.odometerKm)
+                lastFull = f; liters = 0.0
+            }
+        }
+        out.takeLast(8)
+    }
+    val date = SimpleDateFormat("d MMM", Locale("es"))
+    TileBox(Modifier.padding(horizontal = 10.dp).fillMaxWidth()) {
+        CardTitle("Rendimiento por tanque", Icons.Rounded.Insights, tanks.takeIf { it.size >= 2 }?.let {
+            val d = it.last().second - it[it.size - 2].second
+            String.format(Locale.US, "%s%.1f km/L vs. el anterior", if (d >= 0) "+" else "", d)
+        })
+        if (tanks.isEmpty()) {
+            Text("Aparece al tener dos tanques llenos anotados.", color = NH.Muted, fontSize = 13.sp)
+        } else {
+            val maxV = tanks.maxOf { it.second }
+            tanks.forEach { (at, kmpl, km) ->
+                Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(date.format(Date(at)), color = NH.Muted, fontSize = 12.sp, modifier = Modifier.width(52.dp))
+                    Box(Modifier.weight(1f).height(18.dp).background(NH.Track, RoundedCornerShape(5.dp))) {
+                        Box(Modifier.fillMaxWidth((kmpl / maxV).toFloat()).fillMaxHeight().background(NH.Lime.copy(alpha = 0.8f), RoundedCornerShape(5.dp)))
+                    }
+                    Text(String.format(Locale.US, " %.1f km/L", kmpl), color = NH.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.width(84.dp))
+                }
+            }
+            Text("${tanks.size} tanque${if (tanks.size == 1) "" else "s"} medidos · ${miles(tanks.sumOf { it.third })} km", color = NH.Muted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+        }
     }
 }

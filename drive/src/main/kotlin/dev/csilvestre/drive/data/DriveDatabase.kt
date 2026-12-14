@@ -105,6 +105,11 @@ data class MaintenanceItem(
     val notes: String = "",
 )
 
+data class TypeCount(val type: String, val n: Int)
+
+/** A sample without the sensor columns: enough to draw a route. */
+data class RoutePoint(val tripId: Long, val tMs: Long, val lat: Double?, val lon: Double?, val gpsSpeedKmh: Double?)
+
 data class TripTotals(val trips: Int, val distanceM: Double?, val movingMs: Long?, val avgScore: Double?)
 
 @Dao
@@ -161,6 +166,13 @@ interface DriveDao {
     @Query("SELECT * FROM FuelFill ORDER BY at") suspend fun allFills(): List<FuelFill>
     @Query("SELECT * FROM MaintenanceItem") suspend fun allItems(): List<MaintenanceItem>
     @Query("SELECT COUNT(*) FROM Event WHERE tripId = :tripId AND type = :type") suspend fun eventCount(tripId: Long, type: String): Int
+    @Query(
+        "SELECT e.type AS type, COUNT(*) AS n FROM Event e JOIN Trip t ON t.id = e.tripId " +
+            "WHERE t.endedAt IS NOT NULL AND t.startedAt >= :from AND t.startedAt < :to GROUP BY e.type"
+    )
+    suspend fun eventCounts(from: Long, to: Long): List<TypeCount>
+    @Query("SELECT tripId, tMs, lat, lon, gpsSpeedKmh FROM Sample WHERE tripId = :tripId AND lat IS NOT NULL ORDER BY tMs")
+    suspend fun route(tripId: Long): List<RoutePoint>
     @Query("DELETE FROM Sample") suspend fun wipeSamples()
     @Query("DELETE FROM Event") suspend fun wipeEvents()
     @Query("DELETE FROM Trip") suspend fun wipeTrips()

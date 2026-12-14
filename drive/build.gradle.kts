@@ -47,6 +47,8 @@ dependencies {
 
     implementation("androidx.room:room-runtime:2.6.1")
     implementation("androidx.room:room-ktx:2.6.1")
+    // Dark street map under the trip routes (OpenStreetMap data, CARTO Dark Matter tiles).
+    implementation("org.osmdroid:osmdroid-android:6.1.18")
     ksp("androidx.room:room-compiler:2.6.1")
 
     testImplementation("junit:junit:4.13.2")

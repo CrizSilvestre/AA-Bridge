@@ -11,3 +11,7 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# Map library: kept whole (small, and it loads tile providers by name).
+-keep class org.osmdroid.** { *; }
+-dontwarn org.osmdroid.**
