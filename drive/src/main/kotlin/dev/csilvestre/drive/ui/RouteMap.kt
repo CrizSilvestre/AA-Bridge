@@ -100,6 +100,7 @@ internal fun RouteMap(
 ) {
     val ctx = LocalContext.current
     val density = LocalDensity.current.density
+    val corner = if (interactive) 0f else 12f * density
     Box(modifier) {
         AndroidView(
             modifier = Modifier.matchParentSize(),
@@ -109,7 +110,7 @@ internal fun RouteMap(
                     osmdroidBasePath = File(ctx.cacheDir, "osmdroid")
                     osmdroidTileCache = File(ctx.cacheDir, "osmdroid/tiles")
                 }
-                MapView(ctx).apply {
+                val mapView = MapView(ctx).apply {
                     setTileSource(TileSourceFactory.MAPNIK)
                     overlayManager.tilesOverlay.setColorFilter(nighthawkTiles())
                     setMultiTouchControls(interactive)
@@ -123,11 +124,24 @@ internal fun RouteMap(
                     setBackgroundColor(NH.Bg.toArgb())
                     if (!interactive) setOnTouchListener { _, _ -> true }
                 }
+                // Compose doesn't clip Android views to their box, and the map paints tiles past its
+                // edges. A plain container that clips (with rounded corners) keeps it inside its card.
+                android.widget.FrameLayout(ctx).apply {
+                    clipChildren = true
+                    clipToOutline = true
+                    outlineProvider = object : android.view.ViewOutlineProvider() {
+                        override fun getOutline(view: android.view.View, outline: android.graphics.Outline) {
+                            outline.setRoundRect(0, 0, view.width, view.height, corner)
+                        }
+                    }
+                    addView(mapView, android.widget.FrameLayout.LayoutParams(-1, -1))
+                }
             },
-            update = { map ->
+            update = { box ->
+                val map = box.getChildAt(0) as MapView
                 map.overlays.clear()
                 val all = mutableListOf<GeoPoint>()
-                val routeWidth = (if (routes.size > 1) 3.5f else 5f) * density
+                val routeWidth = (if (routes.size > 1) 2.5f else 3.5f) * density
                 routes.forEach { pts ->
                     if (pts.size < 2) return@forEach
                     val geo = pts.map { GeoPoint(it.lat!!, it.lon!!) }
@@ -135,8 +149,8 @@ internal fun RouteMap(
                     // Soft glow under the line.
                     map.overlays += Polyline(map).apply {
                         setPoints(geo)
-                        outlinePaint.color = NH.Lime.copy(alpha = 0.18f).toArgb()
-                        outlinePaint.strokeWidth = routeWidth * 3
+                        outlinePaint.color = NH.Lime.copy(alpha = 0.14f).toArgb()
+                        outlinePaint.strokeWidth = routeWidth * 2.4f
                         outlinePaint.strokeCap = Paint.Cap.ROUND
                         outlinePaint.strokeJoin = Paint.Join.ROUND
                         isEnabled = true
@@ -164,7 +178,7 @@ internal fun RouteMap(
                     listOf(pts.first() to NH.Steel, pts.last() to NH.Lime).forEach { (p, c) ->
                         map.overlays += Marker(map).apply {
                             position = GeoPoint(p.lat!!, p.lon!!)
-                            icon = dot(c, (18 * density).toInt())
+                            icon = dot(c, (16 * density).toInt())
                             setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                             infoWindow = null
                             setOnMarkerClickListener { _, _ -> true }
@@ -193,7 +207,7 @@ internal fun RouteMap(
                 }
                 map.invalidate()
             },
-            onRelease = { it.onDetach() },
+            onRelease = { (it.getChildAt(0) as MapView).onDetach() },
         )
         // The tile licence asks for this credit wherever the map shows.
         Text(
